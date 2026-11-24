@@ -162,10 +162,12 @@ export async function createArtifactGroup(
       artifacts: Array<Pick<NewDisabilityArtifact, 'artifact_type' | 'file_path' | 'file_name'>>,
       tagNames: string[],
       groupingFileName: string,
+      folderPath: string | null = null,
   ) {
     return await db.transaction().execute(async (trx) => {
+      // A grouping is one reviewable dataset containing all files in a leaf folder.
       const group = await trx.insertInto('artifact_grouping')
-      .values({ ...metadata, file_name: groupingFileName })
+      .values({ ...metadata, file_name: groupingFileName, folder_path: folderPath })
       .returningAll()
       .executeTakeFirstOrThrow();
 

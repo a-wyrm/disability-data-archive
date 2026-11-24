@@ -48,8 +48,8 @@ export function HomePage({ rescuedDatasets, volunteers }: HomeStats) {
         </a>
         <a class="home-browse-card home-browse-card-featured" href="/offices">
           <div>
-            <h3 id="offices-title">Browse offices</h3>
-            <p>Explore data by agency or office.</p>
+            <h3 id="offices-title">Browse federal offices</h3>
+            <p>Explore data by federal agency or office.</p>
           </div>
           <span class="home-card-arrow" aria-hidden="true">↗</span>
         </a>

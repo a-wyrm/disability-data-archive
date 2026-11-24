@@ -116,6 +116,26 @@ Importantly, it is optional to run either the frontend and/or backend locally --
     ```
 
 
+### Mass upload
+
+Upload supported files from a folder using the existing organization prompt for each leaf folder:
+
+```sh
+npm run mass-upload -- "C:\path\to\files"
+```
+
+Use one organization for every folder found:
+
+```sh
+npm run mass-upload-same-org -- "C:\path\to\files"
+```
+
+To choose an existing organization directly, pass its acronym:
+
+```sh
+npm run mass-upload-same-org -- "C:\path\to\files" --organization=USC
+```
+
 ### Other tips
 
 I use pgAdmin also running on a docker container to interface with my SQL database. When you want pgAdmin to connect to a docker container, use this URL for the hostname:

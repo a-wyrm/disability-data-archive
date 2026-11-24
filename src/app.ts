@@ -34,7 +34,8 @@ import { LoginPage, loginError } from './pages/userPages/login.js';
 import { ReviewListPage } from './pages/userPages/review_list.js';
 import { ReviewFilePage } from './pages/userPages/review_files.js';
 import { HomePage } from './pages/home.js';
-import { OfficePage } from './pages/office.js';
+import { FederalOfficesPage, FEDERAL_OFFICES } from './pages/federal_offices.js';
+import { NonFederalOfficesPage } from './pages/nonfederal_offices.js';
 import { Archiver } from 'archiver';
 
 
@@ -325,12 +326,28 @@ app.get("/search", async (c) => {
 
 app.get('/offices', async (c) => {
   const session = await getSession(c);
-  const [organizations, artifacts] = await Promise.all([getOrganizations(), getAllArtifacts()]);
+  const artifacts = await getAllArtifacts();
   const officeCounts = new Map<string, number>();
   for (const artifact of artifacts) {
-    officeCounts.set(artifact.org_id, artifacts.length);
+    officeCounts.set(artifact.org_id, (officeCounts.get(artifact.org_id) ?? 0) + 1);
   }
-  return c.html(layout(OfficePage(organizations, officeCounts), checkAuth(session?.token)));
+  return c.html(layout(FederalOfficesPage(officeCounts), checkAuth(session?.token)));
+});
+
+app.get('/non-federal-offices', async (c) => {
+  const session = await getSession(c);
+  const [organizations, artifacts] = await Promise.all([getOrganizations(), getAllArtifacts()]);
+  const federalAcronyms = new Set(FEDERAL_OFFICES.map((office) => office.acronym));
+  const nonFederalOrganizations = organizations.filter((organization) =>
+    organization.acronym !== 'temp'
+    && organization.org_full !== 'temp'
+    && !federalAcronyms.has(organization.acronym as (typeof FEDERAL_OFFICES)[number]['acronym'])
+  );
+  const officeCounts = new Map<string, number>();
+  for (const artifact of artifacts) {
+    officeCounts.set(artifact.org_id, (officeCounts.get(artifact.org_id) ?? 0) + 1);
+  }
+  return c.html(layout(NonFederalOfficesPage(nonFederalOrganizations, officeCounts), checkAuth(session?.token)));
 });
 
 

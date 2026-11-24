@@ -8,20 +8,21 @@
     "build": "tsc --noEmit",
     "start": "tsx src/server.ts",
     "db:migrate": "tsx src/migrate.ts",
-    "data": "tsx src/db/utilities/db_generate_dummy_data.ts"
+    "mass-upload": "tsx src/db/utilities/upload_files.ts",
+    "mass-upload-same-org": "tsx src/db/utilities/upload_files.ts --same-org"
   },
   "dependencies": {
     "@azure/identity": "^4.14.1",
     "@azure/storage-blob": "^12.34.0",
-    "@hono/node-server": "^2.1.6",
+    "@hono/node-server": "^2.1.11",
     "@picocss/pico": "^2.1.1",
     "@types/archiver": "^8.0.0",
     "@types/unzipper": "^0.10.11",
     "archiver": "^8.0.0",
     "d3": "^7.9.2",
     "dotenv": "^18.0.10",
-    "hono": "^4.13.17",
-    "kysely": "^0.29.8",
+    "hono": "^4.13.21",
+    "kysely": "^0.29.9",
     "pg": "^8.23.1",
     "unzipper": "^0.12.5"
   },

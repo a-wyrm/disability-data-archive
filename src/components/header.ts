@@ -11,14 +11,28 @@ export function Header(isAuthenticated: boolean) {
                     <li><strong><a href="/">Disability Data Archive</a></strong></li>
                 </ul>
                 <ul>
-                    <li><a href="/datasets">Datasets</a></li>
-                    <li><a href="/offices">Offices</a></li>
-                    <li><a href="/submit">Submit</a></li>
+                    <li><a href="/submit">Submit a Dataset</a></li>
                     <li><a href="/about">About</a></li>
                     <li>
                         <details class="dropdown">
+                            <summary style="color: var(--pico-primary);">Datasets</summary>
+                                <fieldset class="dropdown-content">
+                                    <div class="account-controls">
+                                        <a href="/datasets">Home</a>
+                                    </div>
+                                    <div class="account-controls">
+                                        <a href="/offices">Federal Offices</a>
+                                    </div>
+                                    <div class="account-controls">
+                                        <a href="/non-federal-offices">Other Sources</a>
+                                    </div>
+                                </fieldset>
+                        </details>
+                    </li>
+                    <li>
+                        <details class="dropdown">
                             <summary style="color: var(--pico-primary);">Account</summary>
-                            <fieldset class="dropdown-content" >
+                            <fieldset class="dropdown-content">
                                 <div class="account-controls"> 
                                     <a href="${isAuthenticated ? '/userPages/review_list' : '/login'}" role="menuitem">${isAuthenticated ? 'Reviews' : 'Log in'}</a>
                                 </div>

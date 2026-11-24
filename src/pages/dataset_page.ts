@@ -1,6 +1,6 @@
 import { DisabilityArtifactsTable } from "../db/db.js";
 import type { Organization } from "../db/db.js";
-import { findArtifactWithTags } from "../db/db_functions.js";
+import { findArtifactGroup } from "../db/db_functions.js";
 import { FilterBySubject } from "../components/filter_by_subject.js";
 import { escapeHtml } from "../utilities/escape_html.js";
 import { getDevRevision } from "../app.js";
@@ -53,7 +53,7 @@ export async function DatasetPage(
 ` : '';
 
 	const ids = datasets.map(dataset => dataset.id);
-	const artifactsWithTags = await Promise.all(ids.map((id) => findArtifactWithTags(Number(id))));
+	const artifactsWithTags = await Promise.all(ids.map((id) => findArtifactGroup(Number(id))));
 	const tags = [
 		...new Set(
 			artifactsWithTags
