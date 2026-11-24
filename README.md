@@ -33,6 +33,7 @@ Environment variables:
 | --- | --- |
 | `PORT` | Port used by the application server. Defaults to `3000`. |
 | `UPLOAD_DIRECTORY` | Directory where uploaded dataset and image files are stored. Defaults to `uploads`; the directory is created automatically if it does not exist. |
+| `UPLOAD_FALLBACK_DIRECTORY` | Optional read-only directory searched for files not found in `UPLOAD_DIRECTORY`. Docker Compose maps the workspace `uploads` folder here. |
 | `DB_USERNAME` | PostgreSQL username used by Docker Compose and the application database connection. |
 | `DB_PASSWORD` | Password for `DB_USERNAME`, used by Docker Compose and the application database connection. |
 | `DATABASE_URL` | PostgreSQL connection string used by the application and migration scripts. Use `db` as the hostname inside Docker Compose and `localhost` when running commands directly on the host. |

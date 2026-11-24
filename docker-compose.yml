@@ -24,10 +24,12 @@ services:
     environment:
       PORT: 3000
       DATABASE_URL: postgres://${DB_USERNAME}:${DB_PASSWORD}@db:5432/disability_archive
+      UPLOAD_FALLBACK_DIRECTORY: /app/workspace-uploads
     ports:
       - "3000:3000"
     volumes:
       - uploads_data:/app/uploads
+      - ./uploads:/app/workspace-uploads:ro
     depends_on:
       db:
         condition: service_healthy

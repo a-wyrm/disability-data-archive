@@ -300,7 +300,7 @@ export async function findPendingArtifact(artifactId: number) {
 // Review edits for each artifact
 export interface ArtifactReviewEdits {
   dataset_description: string | null;
-  created_at: Date;
+  dataset_date: string;
   dataset_kind: string;
   dataset_status: string;
   org_id: string;
@@ -348,7 +348,7 @@ export async function reviewArtifact(
         .updateTable('disability_artifacts')
         .set({
           dataset_description: edits.dataset_description,
-          created_at: edits.created_at,
+          dataset_date: edits.dataset_date,
           dataset_kind: edits.dataset_kind,
           dataset_status: edits.dataset_status,
           org_id: edits.org_id,
@@ -390,6 +390,19 @@ export async function reviewArtifact(
       .execute();
     const artifactGroup = await trx.selectFrom('disability_artifacts')
       .select('dataset_id').where('id', '=', artifactId).executeTakeFirstOrThrow();
+    if (status === 'approved' && edits) {
+      await trx.updateTable('artifact_grouping')
+        .set({
+          dataset_description: edits.dataset_description,
+          dataset_date: edits.dataset_date,
+          dataset_kind: edits.dataset_kind,
+          dataset_status: edits.dataset_status,
+          org_id: edits.org_id,
+          updated_at: new Date(),
+        })
+        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .execute();
+    }
     const unapprovedArtifact = await trx
       .selectFrom('disability_artifacts')
       .select('id')

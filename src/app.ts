@@ -5,6 +5,7 @@ import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join, resolve } from 'node:path';
 import unzipper from 'unzipper';
+import 'dotenv/config';
 
 
 // Azure 
@@ -40,13 +41,13 @@ import { Archiver } from 'archiver';
 
 
 // upload stuff
-const USE_LOCAL_STORAGE = process.env.USE_LOCAL_STORAGE === 'true';
+const USE_LOCAL_STORAGE = process.env.USE_LOCAL_STORAGE?.toLowerCase() !== 'false';
 const uploadDirectory = resolve(process.env.UPLOAD_DIRECTORY ?? 'uploads');
 const CONTAINER_NAME = process.env.BLOB_CONTAINER_NAME ?? 'uploads';
 
 let blobServiceClient: BlobServiceClient | null = null;
 
-if (USE_LOCAL_STORAGE === false) {
+if (!USE_LOCAL_STORAGE) {
   const accountName = process.env.AZURE_STORAGE_ACCOUNT_NAME;
   if (!accountName) {
     throw new Error('AZURE_STORAGE_ACCOUNT_NAME is required when USE_LOCAL_STORAGE is false');
@@ -205,7 +206,7 @@ function recordRows(records: ArtifactRecord[]) {
       const isPdf = record.artifact_type.toLowerCase() === 'pdf'
         || record.file_name.toLowerCase().endsWith('.pdf');
       const artifactUrl = isCsv || isPdf
-        ? `/datasets/${record.id}/view`
+        ? `/datasets/${record.dataset_id}/artifacts/${record.id}/view`
         : record.file_path;
 
       return `
@@ -252,7 +253,20 @@ function checkAuth(result: string | undefined) {
 
 // static files
 app.use('/static/*', serveStatic({ root: './' }));
-app.use('/uploads/*', serveStatic({ root: './' }));
+if (USE_LOCAL_STORAGE) {
+  const rewriteUploadPath = (path: string) => path.replace(/^\/uploads/, '');
+  app.use('/uploads/*', serveStatic({
+    root: uploadDirectory,
+    rewriteRequestPath: rewriteUploadPath,
+  }));
+  const uploadFallbackDirectory = process.env.UPLOAD_FALLBACK_DIRECTORY;
+  if (uploadFallbackDirectory) {
+    app.use('/uploads/*', serveStatic({
+      root: resolve(uploadFallbackDirectory),
+      rewriteRequestPath: rewriteUploadPath,
+    }));
+  }
+}
 app.get('/__dev/revision', (c) => c.text(getDevRevision()));
 
 // The function that actually lays out the html content
@@ -712,10 +726,10 @@ app.post('/userPages/review_files/:id', async (c) => {
   }
 
   let edits;
+
   if (decision === 'approved') {
     const description = typeof body.dataset_description === 'string' ? body.dataset_description.trim() : '';
-    const createdAtValue = typeof body.created_at === 'string' ? body.created_at : '';
-    const createdAt = new Date(createdAtValue);
+    const original_date_of_dataset = typeof body.dataset_date === 'string' ? body.dataset_date : '';
     const datasetKind = typeof body.dataset_kind === 'string' ? body.dataset_kind : '';
     const datasetStatus = typeof body.dataset_status === 'string' ? body.dataset_status : '';
     const orgId = typeof body.org_id === 'string' ? body.org_id : '';
@@ -728,13 +742,13 @@ app.post('/userPages/review_files/:id', async (c) => {
       return c.text('org should not be temp. If you cannot track down the source of a dataset, deny the request.', 400);
     }
 
-    if (!createdAtValue || Number.isNaN(createdAt.getTime())|| !['public', 'private'].includes(datasetKind) || !['available', 'study', 'discontinued', 'removed', 'unknown'].includes(datasetStatus) || !validOrg || tags.some((tag) => tag.length > 25) || tags.length > 80 || description.length > 12000) {
+    if (!original_date_of_dataset || !['public', 'private'].includes(datasetKind) || !['available', 'study', 'discontinued', 'removed', 'unknown'].includes(datasetStatus) || !validOrg || tags.some((tag) => tag.length > 25) || tags.length > 80 || description.length > 12000) {
       return c.text('The review edits are invalid.', 400);
     }
 
     edits = {
       dataset_description: description || null,
-      created_at: createdAt,
+      dataset_date: original_date_of_dataset,
       dataset_kind: datasetKind,
       dataset_status: datasetStatus,
       org_id: orgId,

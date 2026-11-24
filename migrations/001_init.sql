@@ -78,7 +78,7 @@ CREATE TABLE artifact_grouping (
 CREATE TABLE disability_artifacts (
   id SERIAL PRIMARY KEY,
   artifact_type VARCHAR(50) NOT NULL, -- 'csv', 'xlsx', 'image', 'video', 'audio',
-  dataset_id INTEGER NOT NULL REFERENCES artifact_grouping(dataset_id),
+  dataset_id INTEGER NOT NULL REFERENCES artifact_grouping(dataset_id) ON DELETE CASCADE,
   file_path VARCHAR(512) NOT NULL, -- local path or S3 URL
   file_name VARCHAR(255) NOT NULL,
   reviewed BOOLEAN NOT NULL DEFAULT FALSE,

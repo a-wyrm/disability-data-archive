@@ -41,6 +41,14 @@ export function ReviewFilePage(
     // Keep approval disabled for temporary organization data until the reviewer selects a valid organization.
 	const hasTempOrganizationWarning = message.includes('temp');
 
+    var dataset_date;
+    if (artifact.dataset_date === null) {
+        dataset_date = "Unknown";
+    }
+    else{
+        dataset_date = artifact.dataset_date.toString()
+    }
+
 	const organizationOptions = organizations.map((organization) =>
 		`<option value="${escapeHtml(organization.acronym)}" data-org-full="${escapeHtml(organization.org_full)}" ${organization.acronym === artifact.org_id ? 'selected' : ''}>${escapeHtml(organization.org_full)} (${escapeHtml(organization.acronym)})</option>`
 	).join('');
@@ -54,10 +62,14 @@ export function ReviewFilePage(
             </label>
             <p>Original tags: ${escapeHtml(tags.length ? tags.join(', ') : 'None')}</p>
             ${TagWrangler(tags, knownTags)}
-            <p>Original created at: ${escapeHtml(originalCreatedAt)}</p>
-            <label for="created_at">Created at
-                <input id="created_at" name="created_at" type="datetime-local" value="${escapeHtml(originalCreatedAt.slice(0, 16))}" required>
+
+            <p> Dataset date: ${escapeHtml(dataset_date)} </p>
+            <label for="dataset_date">Date of original dataset submission
+                <input id="dataset_date" name="dataset_date" type="date" value="${escapeHtml(originalCreatedAt.slice(0, 10))}" required>
             </label>
+
+            <p>Submitted at: ${escapeHtml(originalCreatedAt)}</p>
+
             <p>Original dataset kind: ${escapeHtml(artifact.dataset_kind || 'None')}</p>
             <label for="dataset_kind">Dataset kind
                 <select id="dataset_kind" name="dataset_kind" required>
