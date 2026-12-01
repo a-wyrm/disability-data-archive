@@ -1,9 +1,13 @@
 import { escapeHtml } from "../utilities/escape_html.js";
+import type { Organization } from "../db/db.js";
+import { TagWrangler } from "../components/tag_wrangler.js";
 
 type DatasetDetail = {
 	dataset_id: number;
+	file_name: string;
 	org_id: string;
 	dataset_date: string | null;
+	dataset_description: string | null;
 	added_at: Date;
 	created_at: Date;
 	updated_at: Date;
@@ -11,19 +15,35 @@ type DatasetDetail = {
 	artifacts: Array<{ id: number; artifact_type: string; file_path: string; file_name: string }>;
 };
 
+type DatasetEditOptions = {
+	organizations: Organization[];
+	knownTags: string[];
+};
 
 function formatDate(value: Date) {
 
 	return value.toUTCString();
 }
 
-export function DatasetDetailPage(dataset: DatasetDetail) {
+export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions) {
 
 	//console.log(dataset.added_at);
 	//console.log(dataset.updated_at);
 	const tags = dataset.tags.length === 0
 		? '<span>None</span>'
 		: dataset.tags.map((tag) => `<span>${escapeHtml(tag.name)}</span>`).join('');
+	const description = dataset.dataset_description
+		? `<p>${escapeHtml(dataset.dataset_description)}</p>`
+		: '<p>No description provided.</p>';
+	const source = editOptions
+		? `<label for="dataset-source">Source
+			<select id="dataset-source" name="org_id" required>
+				${editOptions.organizations.map((organization) =>
+					`<option value="${escapeHtml(organization.acronym)}"${organization.acronym === dataset.org_id ? ' selected' : ''}>${escapeHtml(organization.org_full)} (${escapeHtml(organization.acronym)})</option>`
+				).join('')}
+			</select>
+		</label>`
+		: `<div><dt>Source</dt><dd>${escapeHtml(dataset.org_id)}</dd></div>`;
 	const isSingle = dataset.artifacts.length === 1;
 
 	const artifactRows = dataset.artifacts.map((artifact) => {
@@ -31,11 +51,14 @@ export function DatasetDetailPage(dataset: DatasetDetail) {
 			|| artifact.file_name.toLowerCase().endsWith('.csv');
 		const isPdf = artifact.artifact_type.toLowerCase() === 'pdf'
 			|| artifact.file_name.toLowerCase().endsWith('.pdf');
+		const isUrl = artifact.artifact_type.toLowerCase() === 'url';
 		return `<li><span>${escapeHtml(artifact.file_name)}</span>
 			<span class="artifact-actions">
 				${isCsv ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View CSV</a>` : ''}
 				${isPdf ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View PDF</a>` : ''}
-				<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" download>Download</a>
+				${isUrl
+					? `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" target="_blank" rel="noopener noreferrer">Visit website</a>`
+					: `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" download>Download</a>`}
 			</span></li>`;
 	}).join('');
 
@@ -47,18 +70,34 @@ export function DatasetDetailPage(dataset: DatasetDetail) {
 	return `
 		<a class="back-link" href="/datasets">← Back to datasets</a>
 		<section class="dataset-detail" aria-labelledby="dataset-title">
-			<h1 id="dataset-title">${isSingle ? escapeHtml(dataset.artifacts[0].file_name) : 'Dataset grouping'}</h1>
+			<h1 id="dataset-title">${escapeHtml(dataset.file_name)}</h1>
 			<p class="detail-type">${dataset.artifacts.length} artifact${dataset.artifacts.length === 1 ? '' : 's'}</p>
 
 			<div class="detail-grid">
 				<div>
 					<h2>Dataset information</h2>
 					<dl class="detail-list">
-						<div><dt>Source</dt><dd>${escapeHtml(dataset.org_id)}</dd></div>
+						${editOptions ? '' : source}
 						<div><dt>Files</dt><dd>${dataset.artifacts.length}</dd></div>
 						<div><dt>Publication date</dt><dd>${escapeHtml(dataset.dataset_date ?? 'Unknown')}</dd></div>
-						<div><dt>Subject</dt><dd class="detail-tags">${tags}</dd></div>
+						${editOptions ? '' : `<div><dt>Subject</dt><dd class="detail-tags">${tags}</dd></div>`}
 					</dl>
+					${editOptions
+						? `<form method="post" action="/datasets/${dataset.dataset_id}/metadata">
+							<label for="dataset-name">Dataset name
+								<input id="dataset-name" name="file_name" value="${escapeHtml(dataset.file_name)}" maxlength="512" required>
+							</label>
+							${source}
+							<h2>Tags</h2>
+							${TagWrangler(dataset.tags.map((tag) => tag.name), editOptions.knownTags)}
+							<h2>Description</h2>
+							<label for="dataset-description">Dataset description
+								<textarea id="dataset-description" name="description" maxlength="12000">${escapeHtml(dataset.dataset_description ?? '')}</textarea>
+							</label>
+							<button type="submit">Save changes</button>
+						</form>`
+						: description}
+					${editOptions ? '' : `<h2>Subject</h2><p class="detail-tags">${tags}</p>`}
 				</div>
 				<div>
 					<h2>Archive record</h2>

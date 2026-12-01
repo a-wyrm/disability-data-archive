@@ -53,6 +53,13 @@ export function HomePage({ rescuedDatasets, volunteers }: HomeStats) {
           </div>
           <span class="home-card-arrow" aria-hidden="true">↗</span>
         </a>
+        <a class="home-browse-card home-browse-card-featured" href="/non-federal-offices">
+          <div>
+            <h3 id="offices-title">Browse non-federal offices</h3>
+            <p>Explore data by any non-federal agency or office.</p>
+          </div>
+          <span class="home-card-arrow" aria-hidden="true">↗</span>
+        </a>
       </div>
     </section>
 

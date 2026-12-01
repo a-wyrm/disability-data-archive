@@ -13,9 +13,11 @@ export function SubmitPage(organizations: Organization[], message = "") {
       ${message}
 
       <form class="submit-form" method="post" action="/submit" enctype="multipart/form-data">
-        <label for="file_name">Dataset or artifact name
-          <input id="file_name" name="file_name" type="text" maxlength="255" autocomplete="off">
-        </label>
+        <fieldset>
+          <legend>What are you submitting?</legend>
+          <label><input type="radio" name="submission_type" value="files" checked> Files</label>
+          <label><input type="radio" name="submission_type" value="url"> Website URL</label>
+        </fieldset>
 
         <label for="org_id">Organization or source
           <select id="org_id" name="org_id">
@@ -33,46 +35,63 @@ export function SubmitPage(organizations: Organization[], message = "") {
           <input id="other_org_acronym" name="other_org_acronym" type="text" maxlength="50">
         </label>
 
-        <label for="dataset_date">When was the dataset published? <small>(optional)</small>
-          <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD">
-        </label>
+        <div id="file-submission-fields">
+          <label for="file_name">Dataset or artifact name
+            <input id="file_name" name="file_name" type="text" maxlength="255" autocomplete="off">
+          </label>
 
-        <label for="dataset_description">Dataset description <small>(optional)</small>
-          <textarea id="dataset_description" name="dataset_description" maxlength="12000" rows="5"></textarea>
-        </label>
+          <label for="dataset_date">When was the dataset published? <small>(optional)</small>
+            <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD">
+          </label>
 
-        <label for="dataset_kind">Dataset access
-          <select id="dataset_kind" name="dataset_kind">
-            <option value="">Select access</option>
-            <option value="public">Public</option>
-            <option value="private">Private</option>
-          </select>
-        </label>
+          <label for="dataset_description">Dataset description <small>(optional)</small>
+            <textarea id="dataset_description" name="dataset_description" maxlength="12000" rows="5"></textarea>
+          </label>
 
-        <label for="dataset_status">Dataset status
-          <select id="dataset_status" name="dataset_status">
-            <option value="">Select status</option>
-            <option value="available">Available</option>
-            <option value="study">Study</option>
-            <option value="discontinued">Discontinued</option>
-            <option value="removed">Removed</option>
-            <option value="unknown">Unknown</option>
-          </select>
-        </label>
+          <label for="dataset_kind">Dataset access
+            <select id="dataset_kind" name="dataset_kind">
+              <option value="">Select access</option>
+              <option value="public">Public</option>
+              <option value="private">Private</option>
+            </select>
+          </label>
 
-        <label for="tags_input">Tags</label>
-        <div id="tags" aria-live="polite"></div>
-        <input id="tags_input" type="text" maxlength="25" autocomplete="off" placeholder="Type a tag and press Enter">
+          <label for="dataset_status">Dataset status
+            <select id="dataset_status" name="dataset_status">
+              <option value="">Select status</option>
+              <option value="available">Available</option>
+              <option value="study">Study</option>
+              <option value="discontinued">Discontinued</option>
+              <option value="removed">Removed</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </label>
 
-        <label for="artifact-file">File
-          <input
-            id="artifact-file"
-            name="artifact_file"
-            type="file"
-            accept=".csv,.txt,.md,.json,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.tif,.tiff,.pdf,.mp3,.wav,.ogg,.flac,.m4a,.mp4,.webm,.mov,text/csv,application/csv,application/vnd.ms-excel,text/plain,text/markdown,application/json,application/xml,text/xml,image/jpeg,image/png,image/gif,image/webp,image/avif,image/tiff,application/pdf,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,application/ogg,audio/flac,audio/x-flac,audio/mp4,audio/x-m4a,video/mp4,video/webm,video/quicktime"
-          >
-          <small>Each file may be up to 10 MB.</small>
-        </label>
+          <label for="tags_input">Tags</label>
+          <div id="tags" aria-live="polite"></div>
+          <input id="tags_input" type="text" maxlength="25" autocomplete="off" placeholder="Type a tag and press Enter">
+
+          <label for="artifact-file">File
+            <input
+              id="artifact-file"
+              name="artifact_file"
+              type="file"
+              accept=".csv,.txt,.md,.json,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.tif,.tiff,.pdf,.mp3,.wav,.ogg,.flac,.m4a,.mp4,.webm,.mov,text/csv,application/csv,application/vnd.ms-excel,text/plain,text/markdown,application/json,application/xml,text/xml,image/jpeg,image/png,image/gif,image/webp,image/avif,image/tiff,application/pdf,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,application/ogg,audio/flac,audio/x-flac,audio/mp4,audio/x-m4a,video/mp4,video/webm,video/quicktime"
+            >
+            <small>Each file may be up to 10 MB.</small>
+          </label>
+        </div>
+
+        <div id="url-submission-fields" hidden>
+          <label for="website_url">Website URL
+            <input id="website_url" name="website_url" type="url" maxlength="512" placeholder="https://example.com/data">
+          </label>
+          <fieldset>
+            <legend>Would you like a volunteer to download files from this URL manually? <b>Only select this option if the URL links to a data source directly.</b></legend>
+            <label><input type="radio" name="manual_download" value="yes"> Yes</label>
+            <label><input type="radio" name="manual_download" value="no"> No</label>
+          </fieldset>
+        </div>
 
         <label class="submit-honeypot" aria-hidden="true">Leave this field blank
           <input name="website" type="text" tabindex="-1" autocomplete="off">
@@ -90,7 +109,29 @@ export function SubmitPage(organizations: Organization[], message = "") {
         const otherOrganizationAcronymLabel = document.getElementById('other-org-acronym-label');
         const otherOrganizationInput = document.getElementById('other_org_full');
         const otherOrganizationAcronymInput = document.getElementById('other_org_acronym');
+        const submissionTypeInputs = document.querySelectorAll('input[name="submission_type"]');
+        const fileSubmissionFields = document.getElementById('file-submission-fields');
+        const urlSubmissionFields = document.getElementById('url-submission-fields');
         const active = [];
+
+        const updateSubmissionFields = () => {
+            const isUrl = document.querySelector('input[name="submission_type"]:checked').value === 'url';
+            fileSubmissionFields.hidden = isUrl;
+            urlSubmissionFields.hidden = !isUrl;
+            fileSubmissionFields.querySelectorAll('input, select, textarea').forEach((input) => {
+              input.disabled = isUrl;
+            });
+            urlSubmissionFields.querySelectorAll('input').forEach((input) => {
+              input.disabled = !isUrl;
+              if (input.type === 'url') input.required = isUrl;
+            });
+            urlSubmissionFields.querySelectorAll('input[name="manual_download"]').forEach((input) => {
+              input.required = isUrl;
+            });
+        };
+
+        submissionTypeInputs.forEach((input) => input.addEventListener('change', updateSubmissionFields));
+        updateSubmissionFields();
 
         organizationSelect.addEventListener('change', function () {
             const isOther = organizationSelect.value === 'other';

@@ -179,6 +179,7 @@ export async function createArtifactGroup(
             dataset_id: group.dataset_id,
             org_id: metadata.org_id,
             reviewed: metadata.reviewed,
+            dataset_description: metadata.dataset_description,
             dataset_kind: metadata.dataset_kind,
             dataset_status: metadata.dataset_status,
           })
@@ -208,6 +209,74 @@ export async function findArtifactGroup(datasetId: number) {
     .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
     .select(['tags.id', 'tags.name']).where('artifact_tags.artifact_id', '=', artifacts[0].id).execute();
   return { ...group, artifacts, tags };
+}
+
+export async function updateDatasetMetadata(
+  datasetId: number,
+  metadata: { file_name: string; org_id: string; dataset_description: string | null; tags: string[] },
+) {
+  return await db.transaction().execute(async (trx) => {
+    const updatedGroup = await trx
+      .updateTable('artifact_grouping')
+      .set({
+        file_name: metadata.file_name,
+        org_id: metadata.org_id,
+        dataset_description: metadata.dataset_description,
+        updated_at: new Date(),
+      })
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .returning('dataset_id')
+      .executeTakeFirst();
+
+    if (!updatedGroup) {
+      return false;
+    }
+
+    const artifacts = await trx
+      .selectFrom('disability_artifacts')
+      .select('id')
+      .where('dataset_id', '=', datasetId)
+      .execute();
+
+    await trx
+      .updateTable('disability_artifacts')
+      .set({
+        org_id: metadata.org_id,
+        dataset_description: metadata.dataset_description,
+        updated_at: new Date(),
+      })
+      .where('dataset_id', '=', datasetId)
+      .execute();
+
+    const artifactIds = artifacts.map((artifact) => artifact.id);
+    if (artifactIds.length > 0) {
+      await trx.deleteFrom('artifact_tags').where('artifact_id', 'in', artifactIds).execute();
+      const tagIds: number[] = [];
+      for (const tagName of metadata.tags) {
+        const insertedTag = await trx
+          .insertInto('tags')
+          .values({ name: tagName })
+          .onConflict((oc) => oc.column('name').doNothing())
+          .returning('id')
+          .executeTakeFirst();
+        const tagId = insertedTag?.id ?? (await trx
+          .selectFrom('tags')
+          .select('id')
+          .where('name', '=', tagName)
+          .executeTakeFirstOrThrow()).id;
+        tagIds.push(tagId);
+      }
+
+      if (tagIds.length > 0) {
+        await trx.insertInto('artifact_tags').values(
+          artifactIds.flatMap((artifactId) => tagIds.map((tagId) => ({ artifact_id: artifactId, tag_id: tagId }))),
+        ).execute();
+      }
+    }
+
+    return true;
+  });
 }
 
 export async function findArtifactsByTags(tagNames: string[]) {

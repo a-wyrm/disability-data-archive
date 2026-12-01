@@ -61,7 +61,7 @@ VALUES
 -- including a grouping containing only a single artifact.
 CREATE TABLE artifact_grouping (
   dataset_id SERIAL PRIMARY KEY,
-  file_name VARCHAR(255) NOT NULL,
+  file_name VARCHAR(512) NOT NULL,
   org_id VARCHAR(50) NOT NULL REFERENCES org_acronym(acronym),
   reviewed BOOLEAN NOT NULL DEFAULT FALSE,
   dataset_date VARCHAR(100),
@@ -77,10 +77,10 @@ CREATE TABLE artifact_grouping (
 -- Main artifacts table
 CREATE TABLE disability_artifacts (
   id SERIAL PRIMARY KEY,
-  artifact_type VARCHAR(50) NOT NULL, -- 'csv', 'xlsx', 'image', 'video', 'audio',
+  artifact_type VARCHAR(50) NOT NULL, -- 'csv', 'xlsx', 'image', 'video', 'audio', 'url'
   dataset_id INTEGER NOT NULL REFERENCES artifact_grouping(dataset_id) ON DELETE CASCADE,
   file_path VARCHAR(512) NOT NULL, -- local path or S3 URL
-  file_name VARCHAR(255) NOT NULL,
+  file_name VARCHAR(512) NOT NULL,
   reviewed BOOLEAN NOT NULL DEFAULT FALSE,
   org_id VARCHAR(50) NOT NULL REFERENCES org_acronym(acronym),
   dataset_date VARCHAR(100),
@@ -125,7 +125,7 @@ ALTER TABLE disability_artifacts
   ADD COLUMN IF NOT EXISTS dataset_id INTEGER;
 ALTER TABLE disability_artifacts
   ADD COLUMN IF NOT EXISTS reviewed BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS file_name VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS file_name VARCHAR(512),
   ADD COLUMN IF NOT EXISTS org_id VARCHAR(50),
   ADD COLUMN IF NOT EXISTS dataset_date VARCHAR(100),
   ADD COLUMN IF NOT EXISTS added_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -16,7 +16,7 @@ export interface OrgTable {
 
 export interface DisabilityArtifactsTable {
   id: Generated<number>;
-  artifact_type: string; // 'csv', 'xlsx', 'image', 'video', 'audio'
+  artifact_type: string; // 'csv', 'xlsx', 'image', 'video', 'audio', 'url'
   dataset_id: Generated<number>;
   file_path: string;
   file_name: string;

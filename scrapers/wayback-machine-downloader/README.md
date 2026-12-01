@@ -151,25 +151,26 @@ Download external assets? (yes/no, default no): no
 
 After this, the archive download will begin.  
 
-## Scrape CDC BRFSS survey data
+## Scrape archived survey pages and data
 
-The BRFSS scraper follows archived pages under `cdc.gov/brfss`, finds survey/data
-links, downloads their archived files with the downloader engine, and writes an
-audit catalog of the pages and links it visited. For each page, CDX snapshots are
-processed from the earliest recorded archive point forward. Downloaded versions
-are stored under `snapshots/<timestamp>/` so later archive points do not overwrite
-earlier files:
+The scraper follows archived pages in the section containing `--start-url`,
+finds survey/data links, downloads their archived files with the downloader
+engine, and writes an audit catalog of the pages and links it visited. A URL
+ending in a page filename such as `acs.html` scopes the crawl to the matching
+section path (`/acs/`); directory URLs scope it to that directory. For each
+page, CDX snapshots are processed from the earliest recorded archive point
+forward. Downloaded versions are stored under `snapshots/<timestamp>/` so later
+archive points do not overwrite earlier files:
 
 ```bash
 cd scrapers/wayback-machine-downloader/wayback-machine-downloader
 npm install
-node brfss-scraper.js --output ./brfss-data
+node brfss-scraper.js --start-url https://www.census.gov/programs-surveys/acs.html --output ./acs-data
 ```
 
-The output directory contains the downloaded files and `brfss-pages.csv`.
+The output directory contains the downloaded files and `acs-pages.csv`.
 The `--max-pages` value limits archived page points processed, while
-`--max-depth` limits link traversal. Use `--start-url` to begin at another BRFSS
-page.
+`--max-depth` limits how many link levels are followed from the start page.
 
 ---
 

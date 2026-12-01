@@ -18,7 +18,7 @@ import { createArtifactGroup, createReviewComment, createUser, findArtifactGroup
         findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
         getAllTags, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, 
         getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts, 
-        updateReviewComment } from './db/db_functions.js';
+        updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
 import { escapeHtml } from "./utilities/escape_html.js";
 import { clearSession, getSession, hashPassword, setSessionCookie, verifyPassword } from './utilities/auth.js';
 
@@ -474,8 +474,57 @@ app.get('/datasets/:id', async (c) => {
 
   const session = await getSession(c);
   const res = checkAuth(session?.token);
+  const user = session ? await getUserById(session.userId) : undefined;
+  const canEditMetadata = Boolean(user && user.reputation >= 50);
+  const editOptions = canEditMetadata
+    ? await Promise.all([getOrganizations(), getAllTags()]).then(([organizations, knownTags]) => ({ organizations, knownTags }))
+    : undefined;
 
-  return c.html(layout(DatasetDetailPage(dataset), res));
+  return c.html(layout(DatasetDetailPage(dataset, editOptions), res));
+});
+
+app.post('/datasets/:id/metadata', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const user = await getUserById(session.userId);
+  if (!user || user.is_locked || user.reputation < 50) {
+    return c.text('You do not have enough reputation to edit dataset descriptions.', 403);
+  }
+
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id < 1) {
+    return c.notFound();
+  }
+
+  const body = await c.req.parseBody();
+  const fileName = typeof body.file_name === 'string' ? body.file_name.trim() : '';
+  const orgId = typeof body.org_id === 'string' ? body.org_id.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : null;
+  const tagsValue = typeof body.tags === 'string' ? body.tags : '';
+  const rawTags = tagsValue.split(',').map((tag) => tag.trim()).filter(Boolean);
+  const tags = [...new Set(rawTags)];
+  const [organizations, dataset] = await Promise.all([getOrganizations(), findArtifactGroup(id)]);
+  const validOrganization = organizations.some((organization) => organization.acronym === orgId);
+
+  if (!fileName || fileName.length > 512 || !validOrganization
+    || description === null || description.length > 12000
+    || tagsValue.length > 2000 || rawTags.some((tag) => tag.length > 25) || tags.length > 80) {
+    return c.text('The dataset metadata is invalid.', 400);
+  }
+
+  if (!dataset || !await updateDatasetMetadata(id, {
+    file_name: fileName,
+    org_id: orgId,
+    dataset_description: description || null,
+    tags,
+  })) {
+    return c.notFound();
+  }
+
+  return c.redirect(`/datasets/${id}`);
 });
 
 app.get('/datasets/:datasetId/artifacts/:id/view', async (c) => {
@@ -801,31 +850,55 @@ app.post('/submit', async (c) => {
   }
 
 
-  // get names, ensure they are strings
-  const fileName = body.file_name === '' ? 'temp' : body.file_name.toString().trim();
-  const orgSelection = body.org_id === '' ? 'other' : body.org_id.toString().trim();
-  const otherOrgFull = body.other_org_full === '' ? 'temp' : body.other_org_full.toString().trim();
-  const orgAcronym = body.other_org_acronym === '' ? 'temp' : body.other_org_acronym.toString().trim();
-  const datasetDate = body.dataset_date === '' ? '' : body.dataset_date.toString().trim();
-  const datasetDescription = body.dataset_description === '' ? 'temp' : body.dataset_description.toString().trim();
-  const datasetKind = body.dataset_kind === '' ? 'unknown' : body.dataset_kind.toString().trim();
-  const datasetStatus = body.dataset_status === '' ? 'unknown' : body.dataset_status.toString().trim();
+  const bodyText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const submissionType = bodyText(body.submission_type);
+  const isUrlSubmission = submissionType === 'url';
+  const websiteUrl = bodyText(body.website_url);
+  const manualDownload = bodyText(body.manual_download);
+  const fileName = bodyText(body.file_name) || 'temp';
+  const orgSelection = bodyText(body.org_id) || 'other';
+  const otherOrgFull = bodyText(body.other_org_full) || 'temp';
+  const orgAcronym = bodyText(body.other_org_acronym) || 'temp';
+  const datasetDate = bodyText(body.dataset_date);
+  const datasetDescription = bodyText(body.dataset_description) || 'temp';
+  const datasetKind = bodyText(body.dataset_kind) || 'unknown';
+  const datasetStatus = bodyText(body.dataset_status) || 'unknown';
+  let validWebsiteUrl = false;
+  if (isUrlSubmission) {
+    try {
+      const parsedUrl = new URL(websiteUrl);
+      validWebsiteUrl = /^https?:\/\//i.test(websiteUrl)
+        && ['http:', 'https:'].includes(parsedUrl.protocol)
+        && Boolean(parsedUrl.hostname);
+    } catch {
+      validWebsiteUrl = false;
+    }
+  }
   const files = (Array.isArray(body.artifact_file) ? body.artifact_file : [body.artifact_file]).filter((file): file is File => file instanceof File);
 
   const tags = (Array.isArray(body.tags) ? body.tags : [body.tags]).filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim())
   const session = await getSession(c);
   const res = checkAuth(session?.token);
 
-  if (!fileName || !orgSelection || !datasetKind || !datasetStatus || files.length === 0) {
+  if (!['files', 'url'].includes(submissionType)) {
+    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select whether you are submitting files or a website URL.')), res), 400);
+  }
+  else if (isUrlSubmission && (!websiteUrl || !['yes', 'no'].includes(manualDownload))) {
+    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a website URL and choose whether you would like a volunteer to download files manually.')), res), 400);
+  }
+  else if (!isUrlSubmission && (!fileName || !orgSelection || !datasetKind || !datasetStatus || files.length === 0)) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a name, organization/source, dataset access, dataset status, and a file.')), res), 400);
   }
-  else if (fileName.length > 255 || orgSelection.length > 50 || otherOrgFull.length > 300 || orgAcronym.length > 50 || datasetDate.length > 100 || datasetDescription.length > 12000 || datasetKind.length > 300 || datasetStatus.length > 20) {
+  else if ((!isUrlSubmission && fileName.length > 255) || websiteUrl.length > 512 || orgSelection.length > 50 || otherOrgFull.length > 300 || orgAcronym.length > 50 || (!isUrlSubmission && (datasetDate.length > 100 || datasetDescription.length > 12000 || datasetKind.length > 300 || datasetStatus.length > 20))) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('One or more fields are longer than allowed.')), res), 400);
   }
-  else if (!['public', 'private', 'unknown'].includes(datasetKind)) {
+  else if (isUrlSubmission && !validWebsiteUrl) {
+    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a valid website URL starting with http:// or https://.')), res), 400);
+  }
+  else if (!isUrlSubmission && !['public', 'private', 'unknown'].includes(datasetKind)) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select whether the dataset is public or private.')), res), 400);
   }
-  else if (!['discontinued', 'removed', 'available', 'study', 'unknown'].includes(datasetStatus)) {
+  else if (!isUrlSubmission && !['discontinued', 'removed', 'available', 'study', 'unknown'].includes(datasetStatus)) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select a valid dataset status.')), res), 400);
   }
   else if (orgSelection === 'other' && !otherOrgFull) {
@@ -834,16 +907,18 @@ app.post('/submit', async (c) => {
   else if (orgSelection === 'other' && !orgAcronym) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter an acronym for the organization.')), res), 400);
   }
-  else if (datasetDate && datasetDate.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(datasetDate)) {
+  else if (!isUrlSubmission && datasetDate && datasetDate.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(datasetDate)) {
     return c.html(layout(SubmitPage(await getOrganizations(), submitError('Use a date in YYYY, YYYY-MM, YYYY-MM-DD format, or enter unknown.')), res), 400);
   }
 
-  let uploadedArtifacts: Awaited<ReturnType<typeof getUploadedArtifacts>>;
-  try {
-    uploadedArtifacts = await getUploadedArtifacts(files);
-  } 
-  catch (error) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError(error instanceof Error ? error.message : 'The upload is invalid.')), res), 400);
+  let uploadedArtifacts: Awaited<ReturnType<typeof getUploadedArtifacts>> = [];
+  if (!isUrlSubmission) {
+    try {
+      uploadedArtifacts = await getUploadedArtifacts(files);
+    }
+    catch (error) {
+      return c.html(layout(SubmitPage(await getOrganizations(), submitError(error instanceof Error ? error.message : 'The upload is invalid.')), res), 400);
+    }
   }
 
   // add to organization database 
@@ -859,20 +934,31 @@ app.post('/submit', async (c) => {
 
   const storedNames: string[] = [];
   try {
-    const storedArtifacts = [];
-    for (const artifact of uploadedArtifacts) {
-      const uploadedFile = await uploadFile(artifact.content, artifact.extension);
-      storedNames.push(uploadedFile.storedName);
-      storedArtifacts.push({ artifact_type: artifact.type, file_path: uploadedFile.filePath, file_name: artifact.name });
+    const storedArtifacts: Array<{ artifact_type: string; file_path: string; file_name: string }> = [];
+    if (isUrlSubmission) {
+      storedArtifacts.push({
+        artifact_type: 'url',
+        file_path: websiteUrl,
+        file_name: websiteUrl,
+      });
+    } else {
+      for (const artifact of uploadedArtifacts) {
+        const uploadedFile = await uploadFile(artifact.content, artifact.extension);
+        storedNames.push(uploadedFile.storedName);
+        storedArtifacts.push({ artifact_type: artifact.type, file_path: uploadedFile.filePath, file_name: artifact.name });
+      }
     }
+    const resolvedDatasetDescription = isUrlSubmission
+      ? `The user would ${manualDownload === 'yes' ? '' : 'not '}like a volunteer to download files from this URL manually.`
+      : datasetDescription;
     await createArtifactGroup({
       reviewed: false,
-      dataset_date: datasetDate || null,
-      dataset_description: datasetDescription || null,
-      dataset_kind: datasetKind,
-      dataset_status: datasetStatus,
+      dataset_date: isUrlSubmission ? null : datasetDate || null,
+      dataset_description: resolvedDatasetDescription || null,
+      dataset_kind: isUrlSubmission ? 'public' : datasetKind,
+      dataset_status: isUrlSubmission ? 'unknown' : datasetStatus,
       org_id: resolvedOrg,
-    }, storedArtifacts, tags, fileName);
+    }, storedArtifacts, isUrlSubmission ? [] : tags, isUrlSubmission ? websiteUrl : fileName);
 
   }
 

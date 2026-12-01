@@ -7,16 +7,16 @@ import * as cheerio from "cheerio";
 
 import { WaybackMachineDownloader } from "./lib/downloader.js";
 
-const START_URL = "http://www.cdc.gov/brfss/";
+const START_URL = "https://www.census.gov/programs-surveys/acs.html";
 const ARCHIVE_ROOT = "https://web.archive.org";
-const DEFAULT_OUTPUT = path.resolve("brfss-data");
+const DEFAULT_OUTPUT = path.resolve("acs-data");
 const DEFAULT_MAX_PAGES = 1000;
-const DEFAULT_MAX_DEPTH = 10;
+const DEFAULT_MAX_DEPTH = 20;
 
 // accepted download extensions
 const downloadableExtensions = new Set([
   ".7z", ".csv", ".dat", ".dbf", ".dta", ".gz", ".mdb", ".pdf", ".sav",
-  ".sas", ".sas7bdat", ".sps", ".txt", ".zip",
+  ".sas", ".sas7bdat", ".sps", ".txt", ".zip", ".xlsx"
 ]);
 
 function parseArgs(argv) {
@@ -67,16 +67,47 @@ function isSameSite(url, startUrl) {
   const start = new URL(startUrl);
   const candidateHost = candidate.hostname.toLowerCase().replace(/^www\./, "");
   const startHost = start.hostname.toLowerCase().replace(/^www\./, "");
-  return candidateHost === startHost && candidate.pathname.toLowerCase().startsWith("/brfss");
+  return candidateHost === startHost;
 }
 
-function normalizeOriginalUrl(href, pageUrl, startUrl) {
-  if (!href || /^(#|javascript:|mailto:|tel:|data:)/i.test(href.trim())) return null;
+function getSectionPath(startUrl) {
+  const pathname = new URL(startUrl).pathname;
+  if (pathname === "/") return "/";
+  if (pathname.endsWith("/")) return pathname.replace(/\/+$/, "") || "/";
+
+  // Use the page filename's stem as the section root, e.g. /acs.html -> /acs/.
+  const leaf = pathname.slice(pathname.lastIndexOf("/") + 1);
+  const extension = path.posix.extname(leaf);
+  let sectionPath = extension ? pathname.slice(0, -extension.length) : pathname;
+  if (/\/(?:index|default|home)$/i.test(sectionPath)) {
+    sectionPath = sectionPath.slice(0, sectionPath.lastIndexOf("/")) || "/";
+  }
+  return sectionPath.replace(/\/+$/, "") || "/";
+}
+
+
+// check if we're still on the same site
+function isWithinStartSection(url, startUrl) {
+  const candidate = new URL(url);
+  const start = new URL(startUrl);
+  if (!isSameSite(candidate.href, start.href)) return false;
+  if (candidate.pathname === start.pathname) return true;
+
+  const sectionPath = getSectionPath(startUrl);
+  return sectionPath === "/" ||
+    candidate.pathname === sectionPath ||
+    candidate.pathname.startsWith(`${sectionPath}/`);
+}
+
+function normalizeOriginalUrl(href, pageUrl) {
+  if (!href || /^(#|javascript:|mailto:|tel:|data:)/i.test(href.trim())) {
+    return null;
+  }
 
   try {
     const candidate = new URL(href, pageUrl);
     candidate.hash = "";
-    if (!/^https?:$/i.test(candidate.protocol) || !isSameSite(candidate.href, startUrl)) {
+    if (!/^https?:$/i.test(candidate.protocol)) {
       return null;
     }
     return candidate.href;
@@ -85,14 +116,10 @@ function normalizeOriginalUrl(href, pageUrl, startUrl) {
   }
 }
 
-function isDownloadCandidate(url, anchorText = "") {
+function isDownloadCandidate(url) {
   const parsed = new URL(url);
   const extension = path.posix.extname(parsed.pathname).toLowerCase();
-  if (downloadableExtensions.has(extension)) return true;
-  if (!extension || [".html", ".htm", ".php", ".asp", ".aspx"].includes(extension)) return false;
-  return /(download|survey|data|annual|ascii|sas|spss|stata|xpt)/i.test(
-    `${parsed.pathname} ${parsed.search} ${anchorText}`,
-  );
+  return downloadableExtensions.has(extension);
 }
 
 async function getSnapshots(originalUrl) {
@@ -109,9 +136,14 @@ async function getSnapshots(originalUrl) {
   });
 
   const response = await fetch(endpoint);
-  if (!response.ok) throw new Error(`CDX request failed (${response.status}) for ${originalUrl}`);
+  if (!response.ok) {
+    throw new Error(`CDX request failed (${response.status}) for ${originalUrl}`);
+  }
+  
   const rows = await response.json();
-  if (!Array.isArray(rows) || rows.length < 2) return [];
+  if (!Array.isArray(rows) || rows.length < 2) {
+    return [];
+  }
 
   const headers = rows[0];
   return rows.slice(1)
@@ -123,9 +155,13 @@ async function getSnapshots(originalUrl) {
 async function fetchSnapshot(snapshot) {
   const archiveUrl = `${ARCHIVE_ROOT}/web/${snapshot.timestamp}id_/${snapshot.original}`;
   const response = await fetch(archiveUrl, { redirect: "follow" });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    return null;
+  }
   const contentType = response.headers.get("content-type") || "";
-  if (!/html|text/i.test(contentType)) return null;
+  if (!/html|text/i.test(contentType)) {
+    return null;
+  }
   return { archiveUrl, html: await response.text() };
 }
 
@@ -157,7 +193,9 @@ async function downloadFile(downloader, snapshot, outputDirectory) {
     1,
   );
   const downloaded = await fs.stat(paths.filePath).then(() => true).catch(() => false);
-  if (downloaded && !existed) console.log(`Downloaded ${snapshot.original} (${snapshot.timestamp})`);
+  if (downloaded && !existed) {
+    console.log(`Downloaded ${snapshot.original} (${snapshot.timestamp})`);
+  }
   return downloaded;
 }
 
@@ -167,10 +205,19 @@ async function main() {
   await fs.mkdir(options.output, { recursive: true });
 
   // change if you want another path
-  const catalogPath = path.join(options.output, "brfss-pages.csv");
+  const catalogPath = path.join(options.output, "acs-pages.csv");
   const catalog = [];
-  const queue = [{ url: startUrl, depth: 0, parent: "" }];
+  const queue = [{
+    url: startUrl,
+    depth: 0,
+    parent: "",
+    snapshots: null,
+    snapshotIndex: 0,
+  }];
   const visited = new Set();
+
+  // Track queued URLs too, so links repeated across pages or snapshots are only enqueued once.
+  const queued = new Set([startUrl]);
   const downloaded = new Set();
   const downloadParents = new Map();
   let processedSnapshots = 0;
@@ -184,12 +231,16 @@ async function main() {
 
   while (queue.length > 0 && processedSnapshots < options.maxPages) {
     const current = queue.shift();
-    if (visited.has(current.url) || current.depth > options.maxDepth) continue;
-    visited.add(current.url);
+    queued.delete(current.url);
+    if (current.depth > options.maxDepth) continue;
 
     try {
-      const snapshots = await getSnapshots(current.url);
-      if (snapshots.length === 0) {
+      if (current.snapshots === null) {
+        current.snapshots = await getSnapshots(current.url);
+        visited.add(current.url);
+      }
+
+      if (current.snapshots.length === 0) {
         catalog.push({
           source_page: current.parent,
           source_archive_url: "",
@@ -203,12 +254,11 @@ async function main() {
         continue;
       }
 
-      for (const snapshot of snapshots) {
-        if (processedSnapshots >= options.maxPages) break;
-        processedSnapshots += 1;
-        const page = await fetchSnapshot(snapshot);
-        if (!page) continue;
-
+      const snapshot = current.snapshots[current.snapshotIndex];
+      current.snapshotIndex += 1;
+      processedSnapshots += 1;
+      const page = await fetchSnapshot(snapshot);
+      if (page) {
         catalog.push({
           source_page: current.parent || current.url,
           source_archive_url: page.archiveUrl,
@@ -222,18 +272,26 @@ async function main() {
 
         const $ = cheerio.load(page.html);
         $("a[href]").each((_index, element) => {
-          const linkedUrl = normalizeOriginalUrl($(element).attr("href"), current.url, startUrl);
+          const anchor = $(element);
+          const linkedUrl = normalizeOriginalUrl(anchor.attr("href"), current.url);
           if (!linkedUrl) return;
-          const text = $(element).text().replace(/\s+/g, " ").trim();
-          if (isDownloadCandidate(linkedUrl, text)) {
+          if (isDownloadCandidate(linkedUrl)) {
             if (!downloaded.has(linkedUrl)) {
               downloaded.add(linkedUrl);
               downloadParents.set(linkedUrl, current.url);
             }
             return;
           }
-          if (!visited.has(linkedUrl) && current.depth < options.maxDepth) {
-            queue.push({ url: linkedUrl, depth: current.depth + 1, parent: current.url });
+          if (!isWithinStartSection(linkedUrl, startUrl)) return;
+          if (!visited.has(linkedUrl) && !queued.has(linkedUrl) && current.depth < options.maxDepth) {
+            queue.push({
+              url: linkedUrl,
+              depth: current.depth + 1,
+              parent: current.url,
+              snapshots: null,
+              snapshotIndex: 0,
+            });
+            queued.add(linkedUrl);
           }
         });
       }
@@ -269,6 +327,11 @@ async function main() {
       }
       visited.add(fileUrl);
     }
+
+    if (current.snapshots && current.snapshotIndex < current.snapshots.length) {
+      queue.push(current);
+      queued.add(current.url);
+    }
   }
 
   await writeCatalog(catalogPath, catalog);
@@ -284,4 +347,4 @@ if (isDirectRun) {
   });
 }
 
-export { main };
+export { isDownloadCandidate, isWithinStartSection, main, normalizeOriginalUrl };

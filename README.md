@@ -141,7 +141,7 @@ npm run mass-upload-same-org -- "C:\path\to\files" --organization=USC
 
 I use pgAdmin also running on a docker container to interface with my SQL database. When you want pgAdmin to connect to a docker container, use this URL for the hostname:
 
-- docker run -p 80:80 -e "PGADMIN_DEFAULT_EMAIL=SECRET" -e "SECRET" -d dpage/pgadmin4
+- docker run -p 80:80 -e "PGADMIN_DEFAULT_EMAIL=SECRET" -e "PGADMIN_DEFAULT_PASSWORD =SECRET" -d dpage/pgadmin4
 - host.docker.internal
 
 
