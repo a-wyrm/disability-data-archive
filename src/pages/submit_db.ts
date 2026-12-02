@@ -1,5 +1,6 @@
 import { escapeHtml } from "../utilities/escape_html.js";
 import type { Organization } from "../db/db.js";
+import blurb from "../../static/json/blurbs.json" with {type: "json"};
 
 export function SubmitPage(organizations: Organization[], message = "") {
   const organizationOptions = organizations.map((organization) =>
@@ -15,11 +16,16 @@ export function SubmitPage(organizations: Organization[], message = "") {
       <form class="submit-form" method="post" action="/submit" enctype="multipart/form-data">
         <fieldset>
           <legend>What are you submitting?</legend>
+          <small>${escapeHtml(blurb.guidelines_for_submission.kind_of_submission)}</small>
+          <br></br>
           <label><input type="radio" name="submission_type" value="files" checked> Files</label>
           <label><input type="radio" name="submission_type" value="url"> Website URL</label>
         </fieldset>
 
         <label for="org_id">Organization or source
+          <br></br>
+          <small>${escapeHtml(blurb.guidelines_for_submission.source_of_data)}</small>
+          <br></br>
           <select id="org_id" name="org_id">
             <option value="">Select an organization</option>
             ${organizationOptions}
@@ -28,27 +34,45 @@ export function SubmitPage(organizations: Organization[], message = "") {
         </label>
 
         <label id="other-org-full-label" for="other_org_full" hidden>Full organization name
+          <br></br>
+          <small>${escapeHtml(blurb.guidelines_for_submission.other_org_full)}</small>
+          <br></br>
           <input id="other_org_full" name="other_org_full" type="text" maxlength="300" autocomplete="organization">
         </label>
 
         <label id="other-org-acronym-label" for="other_org_acronym" hidden>Organization Acronym
+          <br></br>
+          <small>${escapeHtml(blurb.guidelines_for_submission.other_org_full)}</small>
+          <br></br>
           <input id="other_org_acronym" name="other_org_acronym" type="text" maxlength="50">
         </label>
 
         <div id="file-submission-fields">
           <label for="file_name">Dataset or artifact name
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.file_name)}</small>
+            <br></br>
             <input id="file_name" name="file_name" type="text" maxlength="255" autocomplete="off">
           </label>
 
           <label for="dataset_date">When was the dataset published? <small>(optional)</small>
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.dataset_date)}</small>
+            <br></br>
             <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD">
           </label>
 
           <label for="dataset_description">Dataset description <small>(optional)</small>
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.dataset_description)}</small>
+            <br></br>
             <textarea id="dataset_description" name="dataset_description" maxlength="12000" rows="5"></textarea>
           </label>
 
           <label for="dataset_kind">Dataset access
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.dataset_kind)}</small>
+            <br></br>
             <select id="dataset_kind" name="dataset_kind">
               <option value="">Select access</option>
               <option value="public">Public</option>
@@ -57,17 +81,28 @@ export function SubmitPage(organizations: Organization[], message = "") {
           </label>
 
           <label for="dataset_status">Dataset status
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.dataset_status)}</small>
+            <br></br>
             <select id="dataset_status" name="dataset_status">
               <option value="">Select status</option>
               <option value="available">Available</option>
               <option value="study">Study</option>
-              <option value="discontinued">Discontinued</option>
               <option value="removed">Removed</option>
               <option value="unknown">Unknown</option>
             </select>
           </label>
 
+          <label for="funding">Dataset total funding amount <small>(optional)</small>
+            <br></br>
+              <small>${escapeHtml(blurb.guidelines_for_submission.funding)}</small>
+            <br></br>
+            <input id="funding" name="funding" type="number" min="0" step="0.01" value="">
+          </label>
+
           <label for="tags_input">Tags</label>
+              <small>${escapeHtml(blurb.guidelines_for_submission.tags)}</small>
+            <br></br>
           <div id="tags" aria-live="polite"></div>
           <input id="tags_input" type="text" maxlength="25" autocomplete="off" placeholder="Type a tag and press Enter">
 

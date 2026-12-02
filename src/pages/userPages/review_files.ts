@@ -26,6 +26,7 @@ function renderComment(comment: ReviewComment, currentUserId: number) {
 
 export function ReviewFilePage(
 	artifact: DisabilityArtifact,
+	datasetFunding: string | null,
 	comments: ReviewComment[],
 	currentUserId: number,
 	currentUserReputation: number,
@@ -60,6 +61,10 @@ export function ReviewFilePage(
             <label for="dataset_description">Description
                 <textarea id="dataset_description" name="dataset_description" maxlength="12000">${escapeHtml(artifact.dataset_description ?? '')}</textarea>
             </label>
+            <p>Submitted dataset total funding amount: ${escapeHtml(datasetFunding ?? 'Not provided')}</p>
+            <label for="funding">Funding amount for this artifact <small>(optional)</small>
+                <input id="funding" name="funding" type="number" min="0" step="0.01" value="${escapeHtml(artifact.funding ?? '')}">
+            </label>
             <p>Original tags: ${escapeHtml(tags.length ? tags.join(', ') : 'None')}</p>
             ${TagWrangler(tags, knownTags)}
 
@@ -80,7 +85,7 @@ export function ReviewFilePage(
             <p>Original dataset status: ${escapeHtml(artifact.dataset_status || 'None')}</p>
             <label for="dataset_status">Dataset status
                 <select id="dataset_status" name="dataset_status" required>
-                    ${['available', 'study', 'discontinued', 'removed', 'unknown'].map((status) => `<option value="${status}" ${artifact.dataset_status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}
+                    ${['available', 'study', 'removed', 'unknown'].map((status) => `<option value="${status}" ${artifact.dataset_status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}
                 </select>
             </label>
             <p>Original organization: ${escapeHtml(artifact.org_id)}</p>

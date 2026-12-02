@@ -1,4 +1,5 @@
-import { db, NewDisabilityArtifact, Organization } from "./db.js";
+import { db, NewDisabilityArtifact, Organization, type ArtifactChange } from "./db.js";
+import { sql } from "kysely";
 
 export async function getOrganizations(): Promise<Organization[]> {
   return await db
@@ -55,7 +56,7 @@ export async function resolveOrganization(acronym: string, orgFull: string | nul
   });
 }
 
-// Get list of artifacts
+// Public results require both the artifact and its dataset grouping to be reviewed
 export async function getAllArtifacts() {
   return await db
     .selectFrom('disability_artifacts')
@@ -89,7 +90,8 @@ export async function getPendingArtifacts() {
   return await db
     .selectFrom('disability_artifacts')
     .selectAll()
-    .where('reviewed', '=', false)
+    .where('disability_artifacts.reviewed', '=', false)
+    // a prior review record means this artifact should no longer appear in the queue
     .where(({ not, exists, selectFrom }) => not(exists(
       selectFrom('artifacts_review')
         .select('review_id')
@@ -113,6 +115,7 @@ export async function createArtifactWithTags(artifact: NewDisabilityArtifact, ta
       dataset_description: artifact.dataset_description,
       dataset_kind: artifact.dataset_kind,
       dataset_status: artifact.dataset_status,
+      funding: artifact.funding,
     })
     .returning('dataset_id')
     .executeTakeFirstOrThrow();
@@ -182,6 +185,7 @@ export async function createArtifactGroup(
             dataset_description: metadata.dataset_description,
             dataset_kind: metadata.dataset_kind,
             dataset_status: metadata.dataset_status,
+            funding: null,
           })
           .returningAll()
           .executeTakeFirstOrThrow();
@@ -205,6 +209,7 @@ export async function findArtifactGroup(datasetId: number) {
     return null;
   }
     const artifacts = await db.selectFrom('disability_artifacts').selectAll().where('dataset_id', '=', datasetId).orderBy('id', 'asc').execute();
+  // Group creation copies the same tags to every artifact, so one artifact represents the group
   const tags = artifacts.length === 0 ? [] : await db.selectFrom('artifact_tags')
     .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
     .select(['tags.id', 'tags.name']).where('artifact_tags.artifact_id', '=', artifacts[0].id).execute();
@@ -213,30 +218,57 @@ export async function findArtifactGroup(datasetId: number) {
 
 export async function updateDatasetMetadata(
   datasetId: number,
-  metadata: { file_name: string; org_id: string; dataset_description: string | null; tags: string[] },
+  userId: number,
+  metadata: {
+    file_name: string;
+    org_id: string;
+    dataset_description: string | null;
+    tags: string[];
+    fundingByArtifact: Array<{ id: number; funding: string | null }>;
+  },
 ) {
+  // Keep the grouping, its artifacts, tags, and aggregate funding in sync as one transaction
   return await db.transaction().execute(async (trx) => {
-    const updatedGroup = await trx
-      .updateTable('artifact_grouping')
+    const group = await trx.selectFrom('artifact_grouping')
+      .selectAll()
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .executeTakeFirst();
+
+    if (!group) {
+      return false;
+    }
+
+    // Capture prior values before shared metadata and tags are replaced
+    const artifacts = await trx
+      .selectFrom('disability_artifacts')
+      .select(['id', 'funding'])
+      .where('dataset_id', '=', datasetId)
+      .execute();
+    const artifactIds = artifacts.map((artifact) => artifact.id);
+    const previousTags = artifactIds.length === 0 ? [] : await trx
+      .selectFrom('artifact_tags')
+      .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
+      .select(['artifact_tags.artifact_id', 'tags.name'])
+      .where('artifact_tags.artifact_id', 'in', artifactIds)
+      .execute();
+    const previousTagsByArtifact = new Map<number, string[]>();
+    for (const tag of previousTags) {
+      const tags = previousTagsByArtifact.get(tag.artifact_id) ?? [];
+      tags.push(tag.name);
+      previousTagsByArtifact.set(tag.artifact_id, tags);
+    }
+
+    const changedAt = new Date();
+    await trx.updateTable('artifact_grouping')
       .set({
         file_name: metadata.file_name,
         org_id: metadata.org_id,
         dataset_description: metadata.dataset_description,
-        updated_at: new Date(),
+        updated_at: changedAt,
       })
       .where('dataset_id', '=', datasetId)
       .where('reviewed', '=', true)
-      .returning('dataset_id')
-      .executeTakeFirst();
-
-    if (!updatedGroup) {
-      return false;
-    }
-
-    const artifacts = await trx
-      .selectFrom('disability_artifacts')
-      .select('id')
-      .where('dataset_id', '=', datasetId)
       .execute();
 
     await trx
@@ -244,12 +276,35 @@ export async function updateDatasetMetadata(
       .set({
         org_id: metadata.org_id,
         dataset_description: metadata.dataset_description,
-        updated_at: new Date(),
+        updated_at: changedAt,
       })
       .where('dataset_id', '=', datasetId)
       .execute();
 
-    const artifactIds = artifacts.map((artifact) => artifact.id);
+    for (const artifact of metadata.fundingByArtifact) {
+      await trx.updateTable('disability_artifacts')
+        .set({ funding: artifact.funding, updated_at: changedAt })
+        .where('id', '=', artifact.id)
+        .where('dataset_id', '=', datasetId)
+        .execute();
+    }
+
+    const hasArtifactFunding = artifacts.some((artifact) => artifact.funding !== null)
+      || metadata.fundingByArtifact.some((artifact) => artifact.funding !== null);
+    // Keep a submitted dataset-level total when no per-artifact breakdown exists.
+    if (hasArtifactFunding) {
+      const fundingTotal = await trx
+        .selectFrom('disability_artifacts')
+        .select(sql<string | null>`sum(funding)::text`.as('funding'))
+        .where('dataset_id', '=', datasetId)
+        .executeTakeFirstOrThrow();
+      await trx.updateTable('artifact_grouping')
+        .set({ funding: fundingTotal.funding })
+        .where('dataset_id', '=', datasetId)
+        .execute();
+    }
+
+    // add tags to each artifact in artifact grouping
     if (artifactIds.length > 0) {
       await trx.deleteFrom('artifact_tags').where('artifact_id', 'in', artifactIds).execute();
       const tagIds: number[] = [];
@@ -268,6 +323,7 @@ export async function updateDatasetMetadata(
         tagIds.push(tagId);
       }
 
+      // make sure to link each artifact to each tag
       if (tagIds.length > 0) {
         await trx.insertInto('artifact_tags').values(
           artifactIds.flatMap((artifactId) => tagIds.map((tagId) => ({ artifact_id: artifactId, tag_id: tagId }))),
@@ -275,8 +331,69 @@ export async function updateDatasetMetadata(
       }
     }
 
+    // Shared metadata affects every artifact, so write a separate diff for each one.
+    const fundingByArtifact = new Map(metadata.fundingByArtifact.map((artifact) => [artifact.id, artifact.funding]));
+    for (const artifact of artifacts) {
+      const changes: ArtifactChange[] = [];
+      const addChange = (field: string, oldValue: string | null, newValue: string | null) => {
+        if (oldValue !== newValue) {
+          changes.push({ field, oldValue, newValue });
+        }
+      };
+      addChange('Dataset name', group.file_name, metadata.file_name);
+      addChange('Source', group.org_id, metadata.org_id);
+      addChange('Description', group.dataset_description, metadata.dataset_description);
+
+      const oldTags = [...(previousTagsByArtifact.get(artifact.id) ?? [])].sort();
+      const newTags = [...metadata.tags].sort();
+      if (JSON.stringify(oldTags) !== JSON.stringify(newTags)) {
+        addChange('Tags', oldTags.length ? oldTags.join(', ') : null, newTags.length ? newTags.join(', ') : null);
+      }
+
+      addChange('Funding', artifact.funding, fundingByArtifact.get(artifact.id) ?? null);
+      if (changes.length > 0) {
+        await trx.insertInto('artifact_change_log').values({
+          artifact_id: artifact.id,
+          user_id: userId,
+          changed_at: changedAt,
+          changes: JSON.stringify(changes),
+        }).execute();
+      }
+    }
+
     return true;
   });
+}
+
+export async function getArtifactChangeLog(datasetId: number, artifactId: number) {
+  // Only serve history for an artifact that belongs to a published dataset
+  const artifact = await db.selectFrom('disability_artifacts')
+    .innerJoin('artifact_grouping', 'artifact_grouping.dataset_id', 'disability_artifacts.dataset_id')
+    .select(['disability_artifacts.id', 'disability_artifacts.file_name', 'artifact_grouping.file_name as dataset_name'])
+    .where('disability_artifacts.id', '=', artifactId)
+    .where('disability_artifacts.dataset_id', '=', datasetId)
+    .where('disability_artifacts.reviewed', '=', true)
+    .where('artifact_grouping.reviewed', '=', true)
+    .executeTakeFirst();
+
+  if (!artifact) {
+    return null;
+  }
+
+  const changes = await db.selectFrom('artifact_change_log')
+    .leftJoin('users', 'users.user_id', 'artifact_change_log.user_id')
+    .select([
+      'artifact_change_log.change_id',
+      'artifact_change_log.changed_at',
+      'artifact_change_log.changes',
+      'users.username',
+    ])
+    .where('artifact_change_log.artifact_id', '=', artifactId)
+    .orderBy('artifact_change_log.changed_at', 'desc')
+    .orderBy('artifact_change_log.change_id', 'desc')
+    .execute();
+
+  return { artifact, changes };
 }
 
 export async function findArtifactsByTags(tagNames: string[]) {
@@ -337,6 +454,7 @@ export async function searchArtifacts(query: string) {
 
   request = request.where('disability_artifacts.reviewed', '=', true);
 
+	// Each term must match at least one searchable field; terms can match different fields.
 	for (const word of words) {
 		const searchTerm = `%${word}%`;
 		request = request.where((eb) =>
@@ -355,9 +473,12 @@ export async function searchArtifacts(query: string) {
 export async function findPendingArtifact(artifactId: number) {
   return await db
     .selectFrom('disability_artifacts')
-    .selectAll()
-    .where('id', '=', artifactId)
-    .where('reviewed', '=', false)
+    .innerJoin('artifact_grouping', 'artifact_grouping.dataset_id', 'disability_artifacts.dataset_id')
+    .selectAll('disability_artifacts')
+    // Keep the submitted total available to reviewers without treating it as per-artifact funding.
+    .select('artifact_grouping.funding as dataset_funding')
+    .where('disability_artifacts.id', '=', artifactId)
+    .where('disability_artifacts.reviewed', '=', false)
     .where(({ not, exists, selectFrom }) => not(exists(
       selectFrom('artifacts_review')
         .select('review_id')
@@ -366,9 +487,10 @@ export async function findPendingArtifact(artifactId: number) {
     .executeTakeFirst();
 }
 
-// Review edits for each artifact
+// Metadata accepted during approval; denied reviews do not apply these edits.
 export interface ArtifactReviewEdits {
   dataset_description: string | null;
+  funding: string | null;
   dataset_date: string;
   dataset_kind: string;
   dataset_status: string;
@@ -399,7 +521,10 @@ export async function reviewArtifact(
   status: 'approved' | 'denied',
   edits?: ArtifactReviewEdits,
 ) {
+  // Apply edits and the review decision atomically so group status and totals cannot lag behind
   return await db.transaction().execute(async (trx) => {
+    // Do not replace a submitted dataset total unless the reviewer changes this artifact's amount.
+    let shouldRecalculateFundingTotal = false;
 /*     const artifact = await trx
       .selectFrom('disability_artifacts')
       .select('id')
@@ -413,10 +538,46 @@ export async function reviewArtifact(
       .executeTakeFirst(); */
 
     if (status === 'approved' && edits) {
+      // Record the before/after values in the same transaction as the approval
+      const artifactBeforeReview = await trx.selectFrom('disability_artifacts')
+        .selectAll()
+        .where('id', '=', artifactId)
+        .executeTakeFirstOrThrow();
+      shouldRecalculateFundingTotal = artifactBeforeReview.funding !== edits.funding;
+      const previousTags = await trx.selectFrom('artifact_tags')
+        .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
+        .select('tags.name')
+        .where('artifact_tags.artifact_id', '=', artifactId)
+        .execute();
+      const changes: ArtifactChange[] = [
+        { field: 'Review status', oldValue: 'Pending review', newValue: 'Approved' },
+      ];
+      const addReviewChange = (field: string, oldValue: string | null, newValue: string | null) => {
+        if (oldValue !== newValue) {
+          changes.push({ field, oldValue, newValue });
+        }
+      };
+      addReviewChange('Description', artifactBeforeReview.dataset_description, edits.dataset_description);
+      addReviewChange('Publication date', artifactBeforeReview.dataset_date, edits.dataset_date);
+      addReviewChange('Dataset kind', artifactBeforeReview.dataset_kind, edits.dataset_kind);
+      addReviewChange('Dataset status', artifactBeforeReview.dataset_status, edits.dataset_status);
+      addReviewChange('Source', artifactBeforeReview.org_id, edits.org_id);
+      addReviewChange('Funding', artifactBeforeReview.funding, edits.funding);
+      const oldTagNames = previousTags.map((tag) => tag.name).sort();
+      const newTagNames = [...edits.tags].sort();
+      if (JSON.stringify(oldTagNames) !== JSON.stringify(newTagNames)) {
+        changes.push({
+          field: 'Tags',
+          oldValue: oldTagNames.length ? oldTagNames.join(', ') : null,
+          newValue: newTagNames.length ? newTagNames.join(', ') : null,
+        });
+      }
+
       await trx
         .updateTable('disability_artifacts')
         .set({
           dataset_description: edits.dataset_description,
+          funding: edits.funding,
           dataset_date: edits.dataset_date,
           dataset_kind: edits.dataset_kind,
           dataset_status: edits.dataset_status,
@@ -443,6 +604,12 @@ export async function reviewArtifact(
           .onConflict((oc) => oc.doNothing())
           .execute();
       }
+
+      await trx.insertInto('artifact_change_log').values({
+        artifact_id: artifactId,
+        user_id: userId,
+        changes: JSON.stringify(changes),
+      }).execute();
     }
 
     await trx.insertInto('artifacts_review').values({
@@ -472,6 +639,18 @@ export async function reviewArtifact(
         .where('dataset_id', '=', artifactGroup.dataset_id)
         .execute();
     }
+    if (shouldRecalculateFundingTotal) {
+      const fundingTotal = await trx
+        .selectFrom('disability_artifacts')
+        .select(sql<string | null>`sum(funding)::text`.as('funding'))
+        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .executeTakeFirstOrThrow();
+      await trx.updateTable('artifact_grouping')
+        .set({ funding: fundingTotal.funding })
+        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .execute();
+    }
+
     const unapprovedArtifact = await trx
       .selectFrom('disability_artifacts')
       .select('id')
@@ -521,6 +700,8 @@ export async function createReviewComment(
   parentCommentId: number | null = null,
 ) {
   if (parentCommentId !== null) {
+
+    // Replies must stay within the same artifact's discussion thread
     const parent = await db
       .selectFrom('review_comments')
       .select('comment_id')

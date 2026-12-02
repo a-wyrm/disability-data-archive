@@ -1,0 +1,15 @@
+{
+    "guidelines_for_submission": {
+        "kind_of_submission": "You can either submit a dataset, or a link to a webpage that you would like archived. If you are submitting a link to a webpage, you may also specify that you would like a volunteer to download a dataset from that webpage because you cannot.",
+        "source_of_data": "Please provide the source of the data you are submitting. This can either be a federal office, or a non-federal (`other`) organization. If you are submitting a dataset, please provide the name of the organization that produced the dataset. If you are submitting a link to a webpage, please provide the name of the organization that produced the webpage.",
+        "other_org_full": "Please enter the full, non-abbreviated name of the organization that produced the dataset or webpage.",
+        "other_org_short": "Please enter the abbreviated name of the organization that produced the dataset or webpage, if it exists.",
+        "file_name": "Please provide a descriptive name for the file you are submitting. Defaults to the name of the file itself if nothing is entered.",
+        "dataset_date": "Please enter the date in which this dataset was produced. If you are unsure, leave this blank.",
+        "dataset_description": "While optional, we highly recommend providing a brief description of the dataset you are submitting. This should include what the dataset is about, and any other relevant information.",
+        "dataset_kind": "We classify datasets under two categories: 'public' and 'private'. Public datasets are ones that were (or once) publicly available, private ones are from private entities, such as research institutes or other non-government sources.",
+        "dataset_status": "Datasets can be available, study, removed, or unknown. Available datasets are ones that are still publicly available. Study datasets are ones that are not publicly available. Removed datasets are ones that were once publicly available, but have since been removed. Unknown datasets are ones that we cannot determine the status of.",
+        "tags": "Tags provide more fine-grain information about the dataset you are submitting. Please provide tags that are relevant to the dataset, and separate them with commas. Tags should be no longer than 25 characters, and you may provide up to 80 tags.",
+        "funding": "Please provide the source of funding for the dataset you are submitting. If you are unsure, leave this blank."
+    } 
+}

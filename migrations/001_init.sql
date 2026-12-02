@@ -71,7 +71,8 @@ CREATE TABLE artifact_grouping (
   dataset_description VARCHAR(12000),
   dataset_kind VARCHAR(300),
   dataset_status VARCHAR(20),
-  folder_path VARCHAR(512)
+  folder_path VARCHAR(512),
+  funding NUMERIC
 );
 
 -- Main artifacts table
@@ -89,7 +90,8 @@ CREATE TABLE disability_artifacts (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   dataset_description VARCHAR(12000),
   dataset_kind VARCHAR(300),
-  dataset_status VARCHAR(20)
+  dataset_status VARCHAR(20),
+  funding NUMERIC(19, 2)
 );
 
 -- artifacts review table
@@ -133,7 +135,11 @@ ALTER TABLE disability_artifacts
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   ADD COLUMN IF NOT EXISTS dataset_description VARCHAR(12000),
   ADD COLUMN IF NOT EXISTS dataset_kind VARCHAR(300),
-  ADD COLUMN IF NOT EXISTS dataset_status VARCHAR(20);
+  ADD COLUMN IF NOT EXISTS dataset_status VARCHAR(20),
+  ADD COLUMN IF NOT EXISTS funding NUMERIC(19, 2);
+
+ALTER TABLE artifact_grouping
+  ADD COLUMN IF NOT EXISTS funding NUMERIC(19, 2);
 
 
 -- pg_constraint: check, not-null, primary key, unique, foreign key, and exclusion constraints on tables

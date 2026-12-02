@@ -1,4 +1,4 @@
-import { Kysely, PostgresDialect, type Generated, Selectable, Insertable } from 'kysely';
+import { Kysely, PostgresDialect, type ColumnType, type Generated, type JSONColumnType, Selectable, Insertable } from 'kysely';
 import pg from 'pg';
 
 
@@ -29,6 +29,7 @@ export interface DisabilityArtifactsTable {
   dataset_description: string | null;
   dataset_kind: string;
   dataset_status: string;
+  funding: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface ArtifactGroupingTable {
@@ -44,6 +45,7 @@ export interface ArtifactGroupingTable {
   dataset_kind: string | null;
   dataset_status: string | null;
   folder_path: string | null;
+  funding: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface ArtifactTagsTable {
@@ -88,6 +90,21 @@ export interface ReviewCommentsTable {
   edited_at: Date | null;
 }
 
+export type ArtifactChange = {
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+};
+
+// Each artifact keeps its own chronological record, even when a change affects the whole dataset.
+export interface ArtifactChangeLogTable {
+  change_id: Generated<number>;
+  artifact_id: number;
+  user_id: number | null;
+  changed_at: Generated<Date>;
+  changes: JSONColumnType<ArtifactChange[]>;
+}
+
 export interface Database {
   tags: TagsTable;
   org_acronym: OrgTable;
@@ -98,6 +115,7 @@ export interface Database {
   user_cookies: UserCookiesTable;
   artifacts_review: ArtifactsReviewTable;
   review_comments: ReviewCommentsTable;
+  artifact_change_log: ArtifactChangeLogTable;
 }
 
 export type Tag = Selectable<TagsTable>;

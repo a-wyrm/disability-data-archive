@@ -1,6 +1,6 @@
-import { escapeHtml } from "../utilities/escape_html.js";
-import type { Organization } from "../db/db.js";
-import { TagWrangler } from "../components/tag_wrangler.js";
+import { escapeHtml } from "../../utilities/escape_html.js";
+import type { Organization } from "../../db/db.js";
+import { TagWrangler } from "../../components/tag_wrangler.js";
 
 type DatasetDetail = {
 	dataset_id: number;
@@ -8,11 +8,12 @@ type DatasetDetail = {
 	org_id: string;
 	dataset_date: string | null;
 	dataset_description: string | null;
+	funding: string | null;
 	added_at: Date;
 	created_at: Date;
 	updated_at: Date;
 	tags: { id: number; name: string }[];
-	artifacts: Array<{ id: number; artifact_type: string; file_path: string; file_name: string }>;
+	artifacts: Array<{ id: number; artifact_type: string; file_path: string; file_name: string; funding: string | null }>;
 };
 
 type DatasetEditOptions = {
@@ -54,6 +55,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 		const isUrl = artifact.artifact_type.toLowerCase() === 'url';
 		return `<li><span>${escapeHtml(artifact.file_name)}</span>
 			<span class="artifact-actions">
+				<a class="artifact-link secondary" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/changes">Change history</a>
 				${isCsv ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View CSV</a>` : ''}
 				${isPdf ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View PDF</a>` : ''}
 				${isUrl
@@ -80,6 +82,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 						${editOptions ? '' : source}
 						<div><dt>Files</dt><dd>${dataset.artifacts.length}</dd></div>
 						<div><dt>Publication date</dt><dd>${escapeHtml(dataset.dataset_date ?? 'Unknown')}</dd></div>
+						<div><dt>Funding amount</dt><dd>${escapeHtml(dataset.funding ?? 'Not provided')}</dd></div>
 						${editOptions ? '' : `<div><dt>Subject</dt><dd class="detail-tags">${tags}</dd></div>`}
 					</dl>
 					${editOptions
@@ -94,6 +97,11 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 							<label for="dataset-description">Dataset description
 								<textarea id="dataset-description" name="description" maxlength="12000">${escapeHtml(dataset.dataset_description ?? '')}</textarea>
 							</label>
+							<h2>Funding amounts</h2>
+							<p>Total funding: ${escapeHtml(dataset.funding ?? 'Not provided')}</p>
+							${dataset.artifacts.map((artifact) => `<label for="funding-${artifact.id}">Funding amount for ${escapeHtml(artifact.file_name)}
+								<input id="funding-${artifact.id}" name="funding_${artifact.id}" type="number" min="0" step="0.01" value="${escapeHtml(artifact.funding ?? '')}">
+							</label>`).join('')}
 							<button type="submit">Save changes</button>
 						</form>`
 						: description}
