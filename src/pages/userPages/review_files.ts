@@ -43,6 +43,7 @@ export function ReviewFilePage(
 	const hasTempOrganizationWarning = message.includes('temp');
 
     var dataset_date;
+    console.log(artifact);
     if (artifact.dataset_date === null) {
         dataset_date = "Unknown";
     }
@@ -68,9 +69,9 @@ export function ReviewFilePage(
             <p>Original tags: ${escapeHtml(tags.length ? tags.join(', ') : 'None')}</p>
             ${TagWrangler(tags, knownTags)}
 
-            <p> Dataset date: ${escapeHtml(dataset_date)} </p>
-            <label for="dataset_date">Date of original dataset submission
-                <input id="dataset_date" name="dataset_date" type="date" value="${escapeHtml(originalCreatedAt.slice(0, 10))}" required>
+            <p> When the original dataset was published: ${escapeHtml(dataset_date)} </p>
+            <label for="dataset_date">Dataset date
+                <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD" value="${escapeHtml(artifact.dataset_date ?? '')}" required>
             </label>
 
             <p>Submitted at: ${escapeHtml(originalCreatedAt)}</p>

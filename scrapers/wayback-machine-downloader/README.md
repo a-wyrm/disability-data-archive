@@ -165,12 +165,45 @@ archive points do not overwrite earlier files:
 ```bash
 cd scrapers/wayback-machine-downloader/wayback-machine-downloader
 npm install
-node brfss-scraper.js --start-url https://www.census.gov/programs-surveys/acs.html --output ./acs-data
+node scraper.js --start-url https://www.census.gov/programs-surveys/acs.html --output ./acs-data
 ```
 
 The output directory contains the downloaded files and `acs-pages.csv`.
 The `--max-pages` value limits archived page points processed, while
 `--max-depth` limits how many link levels are followed from the start page.
+Add `--single-page` to inspect only the `--start-url` page (without following
+linked pages) and attempt every accepted file type linked from each archived
+capture. In this mode, the scraper includes duplicate-digest CDX captures and
+processes all page captures by default; an explicit `--max-pages` still limits
+the number of archived page captures processed. Each downloaded filename also
+includes `-archive-date-<timestamp>` before its extension (for example,
+`data-archive-date-20200101000000.csv`) so the archive date remains clear if
+the file is moved out of its timestamped snapshot folder.
+
+```bash
+node scraper.js --start-url https://www.census.gov/programs-surveys/acs.html \
+  --output ./acs-data --single-page
+```
+
+### Sort downloaded files
+
+Use the file sorter to bundle catalog records with status `downloaded` into ZIP
+files named after the lowest directory before each file. The prefix is supplied
+by the user, so files in `.../user_notes/GQSAE_User_Note.pdf` go into
+`ACS user notes.zip` when run with `--prefix ACS`. If the same filename was
+archived multiple times, each ZIP entry gets an `_archived_<timestamp>` suffix.
+The destination contains only ZIP files, and the CSV manifest is written next
+to it:
+
+```bash
+python scrapers/scripts/file_sorter.py \
+  --source-dir scrapers/wayback-machine-downloader/wayback-machine-downloader/acs-data \
+  --destination scrapers/wayback-machine-downloader/wayback-machine-downloader/acs-sorted \
+  --prefix ACS
+```
+
+Both folder paths are configurable. The original snapshot files are left in
+place. Use `--manifest PATH` to choose a different manifest location.
 
 ---
 

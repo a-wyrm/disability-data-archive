@@ -7,7 +7,7 @@ import * as cheerio from "cheerio";
 
 import { WaybackMachineDownloader } from "./lib/downloader.js";
 
-const START_URL = "https://www.census.gov/programs-surveys/acs.html";
+const START_URL = "https://www.census.gov/library/working-papers/2007/acs/2007_Brault_01.html";
 const ARCHIVE_ROOT = "https://web.archive.org";
 const DEFAULT_OUTPUT = path.resolve("acs-data");
 const DEFAULT_MAX_PAGES = 1000;
@@ -25,18 +25,24 @@ function parseArgs(argv) {
     output: DEFAULT_OUTPUT,
     maxPages: DEFAULT_MAX_PAGES,
     maxDepth: DEFAULT_MAX_DEPTH,
+    singlePage: false,
+    maxPagesSpecified: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--start-url") options.startUrl = argv[++i];
     else if (arg === "--output") options.output = path.resolve(argv[++i]);
-    else if (arg === "--max-pages") options.maxPages = Number(argv[++i]);
+    else if (arg === "--max-pages") {
+      options.maxPages = Number(argv[++i]);
+      options.maxPagesSpecified = true;
+    }
     else if (arg === "--max-depth") options.maxDepth = Number(argv[++i]);
+    else if (arg === "--single-page") options.singlePage = true;
     else if (arg === "--help") {
       console.log(
         "Usage: node brfss-scraper.js [--start-url URL] [--output DIRECTORY] " +
-        "[--max-pages N] [--max-depth N]",
+        "[--max-pages N] [--max-depth N] [--single-page]",
       );
       process.exit(0);
     } else {
@@ -122,18 +128,20 @@ function isDownloadCandidate(url) {
   return downloadableExtensions.has(extension);
 }
 
-async function getSnapshots(originalUrl) {
+async function getSnapshots(originalUrl, includeDuplicateSnapshots = false) {
   const endpoint = new URL("https://web.archive.org/cdx/search/cdx");
-  endpoint.search = new URLSearchParams({
+  const params = new URLSearchParams({
     url: originalUrl,
     output: "json",
     fl: "timestamp,original,statuscode,mimetype",
     filter: "statuscode:200",
-    collapse: "digest",
     sort: "timestamp",
     from: "1990",
     to: "2026",
   });
+  // Single-page mode needs every CDX capture, including repeated content digests.
+  if (!includeDuplicateSnapshots) params.set("collapse", "digest");
+  endpoint.search = params;
 
   const response = await fetch(endpoint);
   if (!response.ok) {
@@ -182,7 +190,12 @@ async function writeCatalog(catalogPath, rows) {
 
 async function downloadFile(downloader, snapshot, outputDirectory) {
   downloader.directory = path.join(outputDirectory, "snapshots", snapshot.timestamp);
-  const fileId = new URL(snapshot.original).pathname || snapshot.original;
+  const originalPath = new URL(snapshot.original).pathname || snapshot.original;
+  const extension = path.posix.extname(originalPath);
+  // Keep the archive timestamp in each filename so it remains identifiable outside its snapshot folder.
+  const fileId =
+    `${originalPath.slice(0, originalPath.length - extension.length)}` +
+    `-archive-date-${snapshot.timestamp}${extension}`;
   const paths = downloader.assetManager.determinePaths(snapshot.original, fileId);
   if (!paths) return false;
 
@@ -229,14 +242,17 @@ async function main() {
     threads_count: 1,
   });
 
-  while (queue.length > 0 && processedSnapshots < options.maxPages) {
+  // In single-page mode the default page limit must not silently omit older or newer captures.
+  const canProcessMorePages = () =>
+    !options.singlePage || !options.maxPagesSpecified || processedSnapshots < options.maxPages;
+  while (queue.length > 0 && canProcessMorePages()) {
     const current = queue.shift();
     queued.delete(current.url);
     if (current.depth > options.maxDepth) continue;
 
     try {
       if (current.snapshots === null) {
-        current.snapshots = await getSnapshots(current.url);
+        current.snapshots = await getSnapshots(current.url, options.singlePage);
         visited.add(current.url);
       }
 
@@ -282,7 +298,7 @@ async function main() {
             }
             return;
           }
-          if (!isWithinStartSection(linkedUrl, startUrl)) return;
+          if (options.singlePage || !isWithinStartSection(linkedUrl, startUrl)) return;
           if (!visited.has(linkedUrl) && !queued.has(linkedUrl) && current.depth < options.maxDepth) {
             queue.push({
               url: linkedUrl,
@@ -310,7 +326,7 @@ async function main() {
 
     const pendingDownloads = [...downloaded].filter((url) => !visited.has(url));
     for (const fileUrl of pendingDownloads) {
-      const fileSnapshots = await getSnapshots(fileUrl).catch(() => []);
+      const fileSnapshots = await getSnapshots(fileUrl, options.singlePage).catch(() => []);
       const sourcePage = downloadParents.get(fileUrl) || "";
       for (const fileSnapshot of fileSnapshots) {
         const didDownload = await downloadFile(downloader, fileSnapshot, options.output);

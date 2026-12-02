@@ -81,7 +81,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 					<dl class="detail-list">
 						${editOptions ? '' : source}
 						<div><dt>Files</dt><dd>${dataset.artifacts.length}</dd></div>
-						<div><dt>Publication date</dt><dd>${escapeHtml(dataset.dataset_date ?? 'Unknown')}</dd></div>
+						<div><dt>Dataset date</dt><dd>${escapeHtml(dataset.dataset_date ?? 'Unknown')}</dd></div>
 						<div><dt>Funding amount</dt><dd>${escapeHtml(dataset.funding ?? 'Not provided')}</dd></div>
 						${editOptions ? '' : `<div><dt>Subject</dt><dd class="detail-tags">${tags}</dd></div>`}
 					</dl>

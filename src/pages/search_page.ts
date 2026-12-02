@@ -1,34 +1,36 @@
 import { escapeHtml } from "../utilities/escape_html.js";
-import { DisabilityArtifact } from "../db/db.js";
-
-type SearchResult = DisabilityArtifact & {
+type SearchResult = {
+	dataset_id: number;
+	file_name: string;
+	org_id: string;
 	tags: { id: number; name: string }[];
+	artifacts: { id: number }[];
 };
 
-export function SearchPage(artifacts: SearchResult[], searchValue: string) {
-	const results = artifacts.length === 0
+export function SearchPage(datasets: SearchResult[], searchValue: string) {
+	const results = datasets.length === 0
 		? `<p class="empty">
 			No datasets found for
 			<strong>${escapeHtml(searchValue)}</strong>.
 		</p>`
-		: artifacts.map((artifact) => `<article class="dataset-result">
+		: datasets.map((dataset) => `<article class="dataset-result">
 			<h2>
-				<a href="/datasets/${artifact.id}">
-					${escapeHtml(artifact.file_name)}
+				<a href="/datasets/${dataset.dataset_id}">
+					${escapeHtml(dataset.file_name)}
 				</a>
 			</h2>
 
 			<p>
-				${escapeHtml(artifact.org_id)}
+				${escapeHtml(dataset.org_id)}
 			</p>
 
 			<p>
-				${escapeHtml(artifact.artifact_type)}
+				${dataset.artifacts.length} artifact${dataset.artifacts.length === 1 ? "" : "s"}
 			</p>
 
-			${artifact.tags.length > 0 ? `
+			${dataset.tags.length > 0 ? `
 				<p>
-					${artifact.tags.map((tag) => escapeHtml(tag.name)).join(" · ")}
+					${dataset.tags.map((tag) => escapeHtml(tag.name)).join(" · ")}
 				</p>
 			` : ""}
 			</article>

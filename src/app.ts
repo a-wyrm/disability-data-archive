@@ -345,14 +345,10 @@ app.get("/search", async (c) => {
   const session = await getSession(c);
   const res = checkAuth(session?.token);
 
+  // search for the grouping with the individual artifact ids
   const artifacts = await searchArtifacts(searchValue);
-  const results = await Promise.all(artifacts.map(async (artifact) => {
-    const artifactWithTags = await findArtifactWithTags(Number(artifact.id));
-    return {
-      ...artifact,
-      tags: artifactWithTags?.tags ?? [],
-    };
-  }));
+  const datasetIds = [...new Set(artifacts.map((artifact) => artifact.dataset_id))];
+  const results = (await Promise.all(datasetIds.map((datasetId) => findArtifactGroup(datasetId)))).filter((dataset): dataset is NonNullable<typeof dataset> => dataset !== null);
 
   return c.html(layout(SearchPage(results, searchValue), res));
 });
@@ -825,7 +821,7 @@ app.post('/userPages/review_files/:id', async (c) => {
 
   if (decision === 'approved') {
     const description = typeof body.dataset_description === 'string' ? body.dataset_description.trim() : '';
-    const original_date_of_dataset = typeof body.dataset_date === 'string' ? body.dataset_date : '';
+    const original_date_of_dataset = typeof body.dataset_date === 'string' ? body.dataset_date.trim() : '';
     const datasetKind = typeof body.dataset_kind === 'string' ? body.dataset_kind : '';
     const datasetStatus = typeof body.dataset_status === 'string' ? body.dataset_status : '';
     const funding = parseFundingAmount(body.funding);
@@ -839,7 +835,7 @@ app.post('/userPages/review_files/:id', async (c) => {
       return c.text('org should not be temp. If you cannot track down the source of a dataset, deny the request.', 400);
     }
 
-    if (!original_date_of_dataset || !['public', 'private'].includes(datasetKind) || !['available', 'study', 'removed', 'unknown'].includes(datasetStatus) || !validOrg || funding === undefined || tags.some((tag) => tag.length > 25) || tags.length > 80 || description.length > 12000) {
+    if (!original_date_of_dataset || (original_date_of_dataset.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(original_date_of_dataset)) || !['public', 'private'].includes(datasetKind) || !['available', 'study', 'removed', 'unknown'].includes(datasetStatus) || !validOrg || funding === undefined || tags.some((tag) => tag.length > 25) || tags.length > 80 || description.length > 12000) {
       return c.text('The review edits are invalid.', 400);
     }
 

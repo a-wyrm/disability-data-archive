@@ -202,13 +202,14 @@ export async function createArtifactGroup(
   });
 }
 
+// find artifact group via individual artifact id 
 export async function findArtifactGroup(datasetId: number) {
-  const group = await db.selectFrom('artifact_grouping').selectAll()
-    .where('dataset_id', '=', datasetId).where('reviewed', '=', true).executeTakeFirst();
+  const group = await db.selectFrom('artifact_grouping').selectAll().where('dataset_id', '=', datasetId).where('reviewed', '=', true).executeTakeFirst();
   if (!group) {
     return null;
   }
-    const artifacts = await db.selectFrom('disability_artifacts').selectAll().where('dataset_id', '=', datasetId).orderBy('id', 'asc').execute();
+  const artifacts = await db.selectFrom('disability_artifacts').selectAll().where('dataset_id', '=', datasetId).orderBy('id', 'asc').execute();
+  
   // Group creation copies the same tags to every artifact, so one artifact represents the group
   const tags = artifacts.length === 0 ? [] : await db.selectFrom('artifact_tags')
     .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
@@ -471,12 +472,13 @@ export async function searchArtifacts(query: string) {
 }
 
 export async function findPendingArtifact(artifactId: number) {
-  return await db
+  const artifact = await db
     .selectFrom('disability_artifacts')
     .innerJoin('artifact_grouping', 'artifact_grouping.dataset_id', 'disability_artifacts.dataset_id')
     .selectAll('disability_artifacts')
-    // Keep the submitted total available to reviewers without treating it as per-artifact funding.
+    // Keep the submitted total available to reviewers without treating it as per-artifact funding
     .select('artifact_grouping.funding as dataset_funding')
+    .select('artifact_grouping.dataset_date as grouping_dataset_date')
     .where('disability_artifacts.id', '=', artifactId)
     .where('disability_artifacts.reviewed', '=', false)
     .where(({ not, exists, selectFrom }) => not(exists(
@@ -485,6 +487,13 @@ export async function findPendingArtifact(artifactId: number) {
         .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
     )))
     .executeTakeFirst();
+
+  if (!artifact) {
+    return undefined;
+  }
+
+  const { grouping_dataset_date, ...artifactFields } = artifact;
+  return { ...artifactFields, dataset_date: grouping_dataset_date };
 }
 
 // Metadata accepted during approval; denied reviews do not apply these edits.
@@ -521,21 +530,12 @@ export async function reviewArtifact(
   status: 'approved' | 'denied',
   edits?: ArtifactReviewEdits,
 ) {
+
   // Apply edits and the review decision atomically so group status and totals cannot lag behind
   return await db.transaction().execute(async (trx) => {
-    // Do not replace a submitted dataset total unless the reviewer changes this artifact's amount.
+
+    // Do not replace a submitted dataset total unless the reviewer changes this artifact's amount
     let shouldRecalculateFundingTotal = false;
-/*     const artifact = await trx
-      .selectFrom('disability_artifacts')
-      .select('id')
-      .where('id', '=', artifactId)
-      .where('reviewed', '=', false)
-      .where(({ not, exists, selectFrom }) => not(exists(
-        selectFrom('artifacts_review')
-          .select('review_id')
-          .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
-      )))
-      .executeTakeFirst(); */
 
     if (status === 'approved' && edits) {
       // Record the before/after values in the same transaction as the approval
@@ -557,6 +557,7 @@ export async function reviewArtifact(
           changes.push({ field, oldValue, newValue });
         }
       };
+    
       addReviewChange('Description', artifactBeforeReview.dataset_description, edits.dataset_description);
       addReviewChange('Publication date', artifactBeforeReview.dataset_date, edits.dataset_date);
       addReviewChange('Dataset kind', artifactBeforeReview.dataset_kind, edits.dataset_kind);

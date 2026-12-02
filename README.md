@@ -187,17 +187,23 @@ erDiagram
     USERS ||--o{ ARTIFACTS_REVIEW : submits
     USERS ||--o{ REVIEW_COMMENTS : writes
     USERS ||--o{ USER_COOKIES : has
-    ORG_ACRONYM ||--o{ DISABILITY_ARTIFACTS : owns
+    ARTIFACT_GROUPING ||--o{ ORG_ACRONYM : uses
+    ARTIFACT_GROUPING ||--o{ DISABILITY_ARTIFACTS: uses
+    DISABILITY_ARTIFACTS ||--o{ ORG_ACRONYM : uses
     DISABILITY_ARTIFACTS ||--o{ ARTIFACTS_REVIEW : receives
     DISABILITY_ARTIFACTS ||--o{ REVIEW_COMMENTS : receives
     REVIEW_COMMENTS ||--o{ REVIEW_COMMENTS : replies_to
-    DISABILITY_ARTIFACTS ||--o{ ARTIFACT_TAGS : tagged
+    DISABILITY_ARTIFACTS ||--o{ ARTIFACT_TAGS : contains
     TAGS ||--o{ ARTIFACT_TAGS : contains
 
     USERS {
         int user_id PK
         string username UK
         string email UK
+        int reputation
+        int flag_amount
+        boolean is_locked
+        time created_at
     }
     ORG_ACRONYM {
         int id PK
@@ -206,14 +212,26 @@ erDiagram
     }
     DISABILITY_ARTIFACTS {
         int id PK
-        string org_id FK
         string file_path
         string file_name
+        boolean reviewed
+        string org_id
+        string dataset_date
+        date added_at
+        date created_at
+        date updated_at
+        string dataset_description
+        string dataset_kind
+        string dataset_status
+        string folder_path
+        int funding
     }
     ARTIFACTS_REVIEW {
         int review_id PK
         int artifact_id FK
         int user_id FK
+        string review_status
+        int review_ratings
     }
     REVIEW_COMMENTS {
         int comment_id PK
@@ -233,5 +251,21 @@ erDiagram
         int cookie_id PK
         int user_id FK
         string token_hash UK
+    }
+
+    ARTIFACT_GROUPING {
+        int dataset_id PK
+        string file_name
+        string org_id UK
+        boolean reviewed
+        string dataset_date
+        date added_at
+        date created_at
+        date updated_at
+        string dataset_description
+        string dataset_kind
+        string dataset_status
+        string folder_path
+        int funding
     }
 ```

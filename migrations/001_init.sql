@@ -56,6 +56,7 @@ VALUES
   ('NIST',  'National Institute of Standards and Technology'),
   ('NSF',   'National Science Foundation'),
   ('OSHA',  'Occupational Safety and Health Administration');
+  ('USCB',  'The United States Census Bureau');
 
 -- A grouping is the public dataset record. Every artifact belongs to one,
 -- including a grouping containing only a single artifact.

@@ -112,7 +112,7 @@ export async function DatasetPage(
 			<a class="dataset-tile" data-subjects="${escapeHtml((artifactsWithTags[index]?.tags ?? []).map(tag => tag.name).join('|'))}" style="--tile-index: ${index}" href="/datasets/${dataset.id}" aria-label="View ${escapeHtml(dataset.file_name)}">
 				<div class="tile-topline">
 					<span class="tile-number">${String(index + 1).padStart(2, '0')}</span>
-					<span>${escapeHtml(dataset.dataset_date ?? 'Date unknown')}</span>
+					<span>Dataset date: ${escapeHtml(dataset.dataset_date ?? 'Date unknown')}</span>
 				</div>
 				<div>
 					<p class="eyebrow">${escapeHtml(dataset.org_id)}</p>

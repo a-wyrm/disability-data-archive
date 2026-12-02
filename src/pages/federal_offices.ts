@@ -27,6 +27,7 @@ export const FEDERAL_OFFICES = [
 	{ acronym: 'NIST', org_full: 'National Institute of Standards and Technology' },
 	{ acronym: 'NSF', org_full: 'National Science Foundation' },
 	{ acronym: 'OSHA', org_full: 'Occupational Safety and Health Administration' },
+	{ acronym: 'USCB', org_full: 'The United States Census Bureau' },
 ] as const;
 
 export function FederalOfficesPage(officeCounts: Map<string, number> = new Map()) {
