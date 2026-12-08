@@ -69,6 +69,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 		: `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/download">Download all as ZIP</a>
 			<ul class="artifact-list">${artifactRows}</ul>`;
 
+	// Link public dataset records to the submission page with this grouping preselected
 	return `
 		<a class="back-link" href="/datasets">← Back to datasets</a>
 		<section class="dataset-detail" aria-labelledby="dataset-title">
@@ -117,6 +118,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 			</div>
 
 			<div class="artifact-actions">${datasetAction}</div>
+			${`<p><a class="artifact-link" href="/submit?dataset_id=${dataset.dataset_id}">Want to add to this artifact?</a></p>`}
 		</section>
 	`;
 }

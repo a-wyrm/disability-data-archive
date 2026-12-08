@@ -14,9 +14,9 @@ import { DefaultAzureCredential } from '@azure/identity';
 
 // components
 import { Header } from './components/header.js';
-import { createArtifactGroup, createReviewComment, createUser, findArtifactGroup, 
+import { addArtifactsToDataset, createArtifactGroup, createReviewComment, createUser, findArtifactGroup,
         findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
-        getAllTags, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, 
+        getAllTags, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
         getArtifactChangeLog, getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts,
         updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
 import { escapeHtml } from "./utilities/escape_html.js";
@@ -867,8 +867,15 @@ app.get('/submit', async (c) => {
 
   const session = await getSession(c);
   const res = checkAuth(session?.token);
+  const datasets = await getPublishedDatasetOptions();
+  const selectedDatasetId = c.req.query('dataset_id') ?? '';
+  // Load a published grouping only when the query parameter is a numeric dataset id
+  const artifactGrouping = /^\d+$/.test(selectedDatasetId)
+    ? await findArtifactGroup(Number(selectedDatasetId))
+    : null;
 
-  return c.html(layout(SubmitPage(await getOrganizations()), res));
+  // Preselect the dataset when submission starts from its detail page
+  return c.html(layout(SubmitPage(await getOrganizations(), '', datasets, selectedDatasetId, artifactGrouping), res));
 });
 
 app.post('/submit', async (c) => {
@@ -880,23 +887,36 @@ app.post('/submit', async (c) => {
   if (recentAttempts.length >= 5) {
     const session = await getSession(c);
     const res = checkAuth(session?.token);
+    const [organizations, datasets] = await Promise.all([getOrganizations(), getPublishedDatasetOptions()]);
 
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Too many submissions from this address. Please try again later.')), res), 429);
+    return c.html(layout(SubmitPage(organizations, submitError('Too many submissions from this address. Please try again later.'), datasets), res), 429);
   }
   recentAttempts.push(now);
   submissionAttempts.set(ip, recentAttempts);
 
   // get body -- all of it. hono function
   const body = await c.req.parseBody({ all: true });
+  const bodyText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  // Read the optional target grouping selected in the searchable menu
+  const selectedDatasetId = bodyText(body.target_dataset_id);
+  const [organizations, datasets] = await Promise.all([getOrganizations(), getPublishedDatasetOptions()]);
+  // Load the selected grouping so error responses retain the locked organization value
+  const targetDatasetId = selectedDatasetId && /^\d+$/.test(selectedDatasetId) ? Number(selectedDatasetId) : null;
+  const artifactGrouping = targetDatasetId === null ? null : await findArtifactGroup(targetDatasetId);
+  
+  // Keep the published dataset options and selected value on validation responses
+  const renderSubmitPage = (message = '') => SubmitPage(organizations, message, datasets, selectedDatasetId, artifactGrouping);
+
   if (typeof body.website === 'string' && body.website.trim() !== '') {
     const session = await getSession(c);
     const res = checkAuth(session?.token);
-    return c.html(layout(SubmitPage(await getOrganizations(), submitSuccess()), res));
+    return c.html(layout(renderSubmitPage(submitSuccess()), res));
   }
 
 
-  const bodyText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
   const submissionType = bodyText(body.submission_type);
+  // Accept only a numeric dataset identifier before checking it against published options
+  const isDatasetAddition = targetDatasetId !== null;
   const isUrlSubmission = submissionType === 'url';
   const websiteUrl = bodyText(body.website_url);
   const manualDownload = bodyText(body.manual_download);
@@ -926,38 +946,46 @@ app.post('/submit', async (c) => {
   const session = await getSession(c);
   const res = checkAuth(session?.token);
 
-  if (!['files', 'url'].includes(submissionType)) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select whether you are submitting files or a website URL.')), res), 400);
+  if (selectedDatasetId && (!targetDatasetId || !datasets.some((dataset) => dataset.dataset_id === targetDatasetId))) {
+    return c.html(layout(renderSubmitPage(submitError('Select an available dataset to add to.')), res), 400);
+  }
+  else if (!['files', 'url'].includes(submissionType)) {
+    return c.html(layout(renderSubmitPage(submitError('Select whether you are submitting files or a website URL.')), res), 400);
   }
   else if (isUrlSubmission && (!websiteUrl || !['yes', 'no'].includes(manualDownload))) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a website URL and choose whether you would like a volunteer to download files manually.')), res), 400);
+    return c.html(layout(renderSubmitPage(submitError('Enter a website URL and choose whether you would like a volunteer to download files manually.')), res), 400);
   }
-  else if (!isUrlSubmission && (!fileName || !orgSelection || !datasetKind || !datasetStatus || files.length === 0)) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a name, organization/source, dataset access, dataset status, and a file.')), res), 400);
+  else if (!isUrlSubmission && files.length === 0) {
+    return c.html(layout(renderSubmitPage(submitError(isDatasetAddition
+      ? 'Choose at least one file to add to the dataset.'
+      : 'Enter a name, organization/source, dataset access, dataset status, and a file.')), res), 400);
   }
-  else if ((!isUrlSubmission && fileName.length > 255) || websiteUrl.length > 512 || orgSelection.length > 50 || otherOrgFull.length > 300 || orgAcronym.length > 50 || (!isUrlSubmission && (datasetDate.length > 100 || datasetDescription.length > 12000 || datasetKind.length > 300 || datasetStatus.length > 20))) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('One or more fields are longer than allowed.')), res), 400);
+  else if (!isDatasetAddition && !isUrlSubmission && (!fileName || !orgSelection || !datasetKind || !datasetStatus)) {
+    return c.html(layout(renderSubmitPage(submitError('Enter a name, organization/source, dataset access, dataset status, and a file.')), res), 400);
   }
-  else if (!isUrlSubmission && funding === undefined) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a valid non-negative funding amount.')), res), 400);
+  else if (websiteUrl.length > 512 || (!isDatasetAddition && (!isUrlSubmission && fileName.length > 255 || orgSelection.length > 50 || otherOrgFull.length > 300 || orgAcronym.length > 50 || (!isUrlSubmission && (datasetDate.length > 100 || datasetDescription.length > 12000 || datasetKind.length > 300 || datasetStatus.length > 20))))) {
+    return c.html(layout(renderSubmitPage(submitError('One or more fields are longer than allowed.')), res), 400);
+  }
+  else if (!isDatasetAddition && !isUrlSubmission && funding === undefined) {
+    return c.html(layout(renderSubmitPage(submitError('Enter a valid non-negative funding amount.')), res), 400);
   }
   else if (isUrlSubmission && !validWebsiteUrl) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter a valid website URL starting with http:// or https://.')), res), 400);
+    return c.html(layout(renderSubmitPage(submitError('Enter a valid website URL starting with http:// or https://.')), res), 400);
   }
-  else if (!isUrlSubmission && !['public', 'private', 'unknown'].includes(datasetKind)) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select whether the dataset is public or private.')), res), 400);
+  else if (!isDatasetAddition && !isUrlSubmission && !['public', 'private', 'unknown'].includes(datasetKind)) {
+    return c.html(layout(renderSubmitPage(submitError('Select whether the dataset is public or private.')), res), 400);
   }
-  else if (!isUrlSubmission && !['removed', 'available', 'study', 'unknown'].includes(datasetStatus)) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select a valid dataset status.')), res), 400);
+  else if (!isDatasetAddition && !isUrlSubmission && !['removed', 'available', 'study', 'unknown'].includes(datasetStatus)) {
+    return c.html(layout(renderSubmitPage(submitError('Select a valid dataset status.')), res), 400);
   }
-  else if (orgSelection === 'other' && !otherOrgFull) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter the full name of the organization.')), res), 400);
+  else if (!isDatasetAddition && orgSelection === 'other' && !otherOrgFull) {
+    return c.html(layout(renderSubmitPage(submitError('Enter the full name of the organization.')), res), 400);
   }
-  else if (orgSelection === 'other' && !orgAcronym) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Enter an acronym for the organization.')), res), 400);
+  else if (!isDatasetAddition && orgSelection === 'other' && !orgAcronym) {
+    return c.html(layout(renderSubmitPage(submitError('Enter an acronym for the organization.')), res), 400);
   }
-  else if (!isUrlSubmission && datasetDate && datasetDate.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(datasetDate)) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Use a date in YYYY, YYYY-MM, YYYY-MM-DD format, or enter unknown.')), res), 400);
+  else if (!isDatasetAddition && !isUrlSubmission && datasetDate && datasetDate.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(datasetDate)) {
+    return c.html(layout(renderSubmitPage(submitError('Use a date in YYYY, YYYY-MM, YYYY-MM-DD format, or enter unknown.')), res), 400);
   }
 
   let uploadedArtifacts: Awaited<ReturnType<typeof getUploadedArtifacts>> = [];
@@ -966,19 +994,18 @@ app.post('/submit', async (c) => {
       uploadedArtifacts = await getUploadedArtifacts(files);
     }
     catch (error) {
-      return c.html(layout(SubmitPage(await getOrganizations(), submitError(error instanceof Error ? error.message : 'The upload is invalid.')), res), 400);
+      return c.html(layout(renderSubmitPage(submitError(error instanceof Error ? error.message : 'The upload is invalid.')), res), 400);
     }
   }
 
-  // add to organization database 
-  const resolvedOrg = await resolveOrganization(
-    orgSelection,
-    orgSelection === 'other' ? otherOrgFull : null,
-    orgAcronym || null,
-  );
+  // Resolve the organization only for a new grouping because additions inherit the selected dataset source
+  let resolvedOrg: string | null = null;
+  if (!isDatasetAddition) {
+    resolvedOrg = await resolveOrganization(orgSelection, orgSelection === 'other' ? otherOrgFull : null, orgAcronym || null);
+  }
   
-  if (!resolvedOrg) {
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('Select a valid organization.')), res), 400);
+  if (!isDatasetAddition && !resolvedOrg) {
+    return c.html(layout(renderSubmitPage(submitError('Select a valid organization.')), res), 400);
   }
 
   const storedNames: string[] = [];
@@ -997,27 +1024,39 @@ app.post('/submit', async (c) => {
         storedArtifacts.push({ artifact_type: artifact.type, file_path: uploadedFile.filePath, file_name: artifact.name });
       }
     }
-    const resolvedDatasetDescription = isUrlSubmission
-      ? `The user would ${manualDownload === 'yes' ? '' : 'not '}like a volunteer to download files from this URL manually.`
-      : datasetDescription;
-    // Funding is a dataset-level total; per-artifact values remain unset until reviewed individually
-    await createArtifactGroup({
-      reviewed: false,
-      dataset_date: isUrlSubmission ? null : datasetDate || null,
-      dataset_description: resolvedDatasetDescription || null,
-      dataset_kind: isUrlSubmission ? 'public' : datasetKind,
-      dataset_status: isUrlSubmission ? 'unknown' : datasetStatus,
-      funding: isUrlSubmission ? null : funding ?? null,
-      org_id: resolvedOrg,
-    }, storedArtifacts, isUrlSubmission ? [] : tags, isUrlSubmission ? websiteUrl : fileName);
+    if (isDatasetAddition && targetDatasetId) {
+      // Attach new artifacts to the selected published grouping without creating another dataset record
+      const added = await addArtifactsToDataset(targetDatasetId, storedArtifacts);
+      if (!added) {
+        throw new Error('The selected dataset is no longer available for additions');
+      }
+    } else {
+      // Stop if organization resolution unexpectedly failed before creating a new grouping
+      if (!resolvedOrg) {
+        throw new Error('The selected organization could not be resolved');
+      }
+      const resolvedDatasetDescription = isUrlSubmission
+        ? `The user would ${manualDownload === 'yes' ? '' : 'not '}like a volunteer to download files from this URL manually.`
+        : datasetDescription;
+      // Funding is a dataset-level total; per-artifact values remain unset until reviewed individually
+      await createArtifactGroup({
+        reviewed: false,
+        dataset_date: isUrlSubmission ? null : datasetDate || null,
+        dataset_description: resolvedDatasetDescription || null,
+        dataset_kind: isUrlSubmission ? 'public' : datasetKind,
+        dataset_status: isUrlSubmission ? 'unknown' : datasetStatus,
+        funding: isUrlSubmission ? null : funding ?? null,
+        org_id: resolvedOrg,
+      }, storedArtifacts, isUrlSubmission ? [] : tags, isUrlSubmission ? websiteUrl : fileName);
+    }
 
   }
 
   catch (error) {
     for (const storedName of storedNames) await deleteFile(storedName).catch(() => undefined);
     console.error('Failed to save submission:', error);
-    return c.html(layout(SubmitPage(await getOrganizations(), submitError('The submission could not be saved. Please try again.')), res), 500);
+    return c.html(layout(renderSubmitPage(submitError('The submission could not be saved. Please try again.')), res), 500);
   }
 
-  return c.html(layout(SubmitPage(await getOrganizations(), submitSuccess()), res));
+  return c.html(layout(renderSubmitPage(submitSuccess()), res));
 });

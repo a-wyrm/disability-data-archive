@@ -1,7 +1,7 @@
-import { db, NewDisabilityArtifact, Organization, type ArtifactChange } from "./db.js";
+import { db, NewDisabilityArtifact, type ArtifactChange } from "./db.js";
 import { sql } from "kysely";
 
-export async function getOrganizations(): Promise<Organization[]> {
+export async function getOrganizations() {
   return await db
     .selectFrom('org_acronym')
     .selectAll()
@@ -9,7 +9,40 @@ export async function getOrganizations(): Promise<Organization[]> {
     .execute();
 }
 
-export async function getAllTags(): Promise<string[]> {
+// Return published dataset names and organizations for the submission selector
+export async function getPublishedDatasetOptions() {
+  const datasets = await db.selectFrom('artifact_grouping')
+    .select(['dataset_id', 'file_name', 'org_id', 'dataset_date', 'dataset_description', 'dataset_kind', 'dataset_status', 'funding'])
+    .where('reviewed', '=', true)
+    .orderBy('file_name', 'asc')
+    .execute();
+
+  if (datasets.length === 0) {
+    return [];
+  }
+
+  const datasetIds = datasets.map((dataset) => dataset.dataset_id);
+  const datasetTags = await db.selectFrom('disability_artifacts')
+    .innerJoin('artifact_tags', 'artifact_tags.artifact_id', 'disability_artifacts.id')
+    .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
+    .select(['disability_artifacts.dataset_id', 'tags.name'])
+    .where('disability_artifacts.dataset_id', 'in', datasetIds)
+    .orderBy('disability_artifacts.id', 'asc')
+    .execute();
+  const tagsByDatasetId = new Map<number, Set<string>>();
+  for (const { dataset_id, name } of datasetTags) {
+    const tags = tagsByDatasetId.get(dataset_id) ?? new Set<string>();
+    tags.add(name);
+    tagsByDatasetId.set(dataset_id, tags);
+  }
+
+  return datasets.map((dataset) => ({
+    ...dataset,
+    tags: [...(tagsByDatasetId.get(dataset.dataset_id) ?? [])],
+  }));
+}
+
+export async function getAllTags(){
   const tags = await db
     .selectFrom('tags')
     .select('name')
@@ -18,7 +51,7 @@ export async function getAllTags(): Promise<string[]> {
   return tags.map((tag) => tag.name);
 }
 
-export async function resolveOrganization(acronym: string, orgFull: string | null, orgAcr: string | null): Promise<string | null> {
+export async function resolveOrganization(acronym: string, orgFull: string | null, orgAcr: string | null) {
   return await db.transaction().execute(async (trx) => {
     if (acronym !== 'other') {
       const organization = await trx
@@ -199,6 +232,63 @@ export async function createArtifactGroup(
         }
       }
     return group;
+  });
+}
+
+// Add pending artifacts to a published grouping while inheriting its dataset metadata and tags
+export async function addArtifactsToDataset(
+  datasetId: number,
+  artifacts: Array<Pick<NewDisabilityArtifact, 'artifact_type' | 'file_path' | 'file_name'>>,
+) {
+  return await db.transaction().execute(async (trx) => {
+    const group = await trx.selectFrom('artifact_grouping')
+      .selectAll()
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .executeTakeFirst();
+    if (!group) {
+      return false;
+    }
+
+    // Copy grouping tags from an existing artifact so the addition matches the dataset's current subjects
+    const existingArtifact = await trx.selectFrom('disability_artifacts')
+      .select('id')
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .executeTakeFirst();
+    const tags = existingArtifact
+      ? await trx.selectFrom('artifact_tags')
+        .select('tag_id')
+        .where('artifact_id', '=', existingArtifact.id)
+        .execute()
+      : [];
+
+    // Create each addition as pending so the established review process still applies
+    for (const artifact of artifacts) {
+      const inserted = await trx.insertInto('disability_artifacts')
+        .values({
+          ...artifact,
+          dataset_id: datasetId,
+          org_id: group.org_id,
+          reviewed: false,
+          dataset_date: group.dataset_date,
+          dataset_description: group.dataset_description,
+          dataset_kind: group.dataset_kind ?? 'unknown',
+          dataset_status: group.dataset_status ?? 'unknown',
+          funding: null,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+
+      // Link the new artifact to the current dataset tags
+      if (tags.length > 0) {
+        await trx.insertInto('artifact_tags')
+          .values(tags.map((tag) => ({ artifact_id: inserted.id, tag_id: tag.tag_id })))
+          .execute();
+      }
+    }
+
+    return true;
   });
 }
 
@@ -536,13 +626,20 @@ export async function reviewArtifact(
 
     // Do not replace a submitted dataset total unless the reviewer changes this artifact's amount
     let shouldRecalculateFundingTotal = false;
+    
+    // Load the target artifact and its grouping state before applying review changes
+    const artifactBeforeReview = await trx.selectFrom('disability_artifacts')
+      .selectAll()
+      .where('id', '=', artifactId)
+      .executeTakeFirstOrThrow();
+
+    const groupBeforeReview = await trx.selectFrom('artifact_grouping')
+      .select(['reviewed', 'file_name'])
+      .where('dataset_id', '=', artifactBeforeReview.dataset_id)
+      .executeTakeFirstOrThrow();
 
     if (status === 'approved' && edits) {
       // Record the before/after values in the same transaction as the approval
-      const artifactBeforeReview = await trx.selectFrom('disability_artifacts')
-        .selectAll()
-        .where('id', '=', artifactId)
-        .executeTakeFirstOrThrow();
       shouldRecalculateFundingTotal = artifactBeforeReview.funding !== edits.funding;
       const previousTags = await trx.selectFrom('artifact_tags')
         .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
@@ -572,6 +669,32 @@ export async function reviewArtifact(
           oldValue: oldTagNames.length ? oldTagNames.join(', ') : null,
           newValue: newTagNames.length ? newTagNames.join(', ') : null,
         });
+      }
+
+      // Record an approved addition on its own history and the histories of existing group artifacts
+      if (groupBeforeReview.reviewed) {
+        changes.push({
+          field: 'Added to dataset',
+          oldValue: null,
+          newValue: groupBeforeReview.file_name,
+        });
+        const existingArtifacts = await trx.selectFrom('disability_artifacts')
+          .select('id')
+          .where('dataset_id', '=', artifactBeforeReview.dataset_id)
+          .where('id', '!=', artifactId)
+          .where('reviewed', '=', true)
+          .execute();
+        for (const existingArtifact of existingArtifacts) {
+          await trx.insertInto('artifact_change_log').values({
+            artifact_id: existingArtifact.id,
+            user_id: userId,
+            changes: JSON.stringify([{
+              field: 'Artifact added',
+              oldValue: null,
+              newValue: artifactBeforeReview.file_name,
+            }]),
+          }).execute();
+        }
       }
 
       await trx
@@ -652,16 +775,19 @@ export async function reviewArtifact(
         .execute();
     }
 
-    const unapprovedArtifact = await trx
-      .selectFrom('disability_artifacts')
-      .select('id')
-      .where('dataset_id', '=', artifactGroup.dataset_id)
-      .where('reviewed', '=', false)
-      .executeTakeFirst();
-    await trx.updateTable('artifact_grouping')
-      .set({ reviewed: !unapprovedArtifact, updated_at: new Date() })
-      .where('dataset_id', '=', artifactGroup.dataset_id)
-      .execute();
+    // Keep an already-published grouping visible while additional artifacts are pending or denied
+    if (!groupBeforeReview.reviewed) {
+      const unapprovedArtifact = await trx
+        .selectFrom('disability_artifacts')
+        .select('id')
+        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .where('reviewed', '=', false)
+        .executeTakeFirst();
+      await trx.updateTable('artifact_grouping')
+        .set({ reviewed: !unapprovedArtifact, updated_at: new Date() })
+        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .execute();
+    }
 
     if (status === 'approved') {
       await trx

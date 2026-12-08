@@ -1,11 +1,46 @@
 import { escapeHtml } from "../utilities/escape_html.js";
-import type { Organization } from "../db/db.js";
+import type { ArtifactGroupingTable, DisabilityArtifact, Organization } from "../db/db.js";
+import { findArtifactGroup } from "../db/db_functions.js";
 import blurb from "../../static/json/blurbs.json" with {type: "json"};
+import { DatasetSelector } from "../components/dataset_selector.js";
+import { group } from "node:console";
 
-export function SubmitPage(organizations: Organization[], message = "") {
+// Define the grouping values needed by the submission selector
+export type DatasetOption = {
+	dataset_id: number;
+	file_name: string;
+	org_id: string;
+	dataset_date: string | null;
+	dataset_description: string | null;
+	dataset_kind: string | null;
+	dataset_status: string | null;
+	funding: string | null;
+	tags: string[];
+};
+
+// Render submission fields with available groupings and any dataset selected from its detail page
+export function SubmitPage(organizations: Organization[], message = "", datasets: DatasetOption[] = [], selectedDatasetId?: string, artifact_grouping?: any | null) {
+  
+  // Select the grouping organization and retain a fallback when its acronym is no longer listed
+  const groupedOrganization = artifact_grouping?.org_id ?? '';
+  const hasOrganizationOption = organizations.some((organization) => organization.acronym === groupedOrganization);
   const organizationOptions = organizations.map((organization) =>
-    `<option value="${escapeHtml(organization.acronym)}">${escapeHtml(organization.org_full)} (${escapeHtml(organization.acronym)})</option>`
+    `<option value="${escapeHtml(organization.acronym)}"${organization.acronym === groupedOrganization ? ' selected' : ''}>${escapeHtml(organization.org_full)} (${escapeHtml(organization.acronym)})</option>`
   ).join('');
+
+
+  // Prefill and lock the dataset name when adding to an existing grouping
+  const groupedFileName = artifact_grouping?.file_name ?? '';
+
+  const groupedYear = artifact_grouping?.dataset_date ?? '';
+  const groupedDescription = artifact_grouping?.dataset_description ?? '';
+
+  const groupedKind = artifact_grouping?.dataset_kind ?? '';
+  const lowever = groupedKind.toLowerCase();
+  
+  const groupedStatus = artifact_grouping?.dataset_status ?? '';
+  const groupedFunding = artifact_grouping?.funding ?? '';
+  const groupedTags = artifact_grouping?.tags?.map((tag: { name: string; }) => tag.name) ?? [];
 
   return `
     <section class="submit-page" aria-labelledby="submit-title">
@@ -14,6 +49,10 @@ export function SubmitPage(organizations: Organization[], message = "") {
       ${message}
 
       <form class="submit-form" method="post" action="/submit" enctype="multipart/form-data">
+        <p>
+          ${DatasetSelector(datasets, selectedDatasetId)}
+        </p>
+
         <fieldset>
           <legend>What are you submitting?</legend>
           <small>${escapeHtml(blurb.guidelines_for_submission.kind_of_submission)}</small>
@@ -26,12 +65,18 @@ export function SubmitPage(organizations: Organization[], message = "") {
           <br></br>
           <small>${escapeHtml(blurb.guidelines_for_submission.source_of_data)}</small>
           <br></br>
-          <select id="org_id" name="org_id">
-            <option value="">Select an organization</option>
+
+          <select id="org_id" name="org_id"${artifact_grouping ? ' disabled' : ''}>
+            ${artifact_grouping && !hasOrganizationOption ? `<option value="${escapeHtml(groupedOrganization)}" selected>${escapeHtml(groupedOrganization)}</option>` : ''}
+            ${artifact_grouping ? '' : '<option value="">Select an organization</option>'}
             ${organizationOptions}
-            <option value="other">Other</option>
+            ${artifact_grouping ? '' : '<option value="other">Other</option>'}
           </select>
+          <!-- Mirror the disabled organization select because disabled fields are not submitted -->
+          <input type="hidden" name="org_id" data-group-organization value="${escapeHtml(groupedOrganization)}"${artifact_grouping ? '' : ' disabled'}>
+
         </label>
+
 
         <label id="other-org-full-label" for="other_org_full" hidden>Full organization name
           <br></br>
@@ -52,21 +97,27 @@ export function SubmitPage(organizations: Organization[], message = "") {
             <br></br>
               <small>${escapeHtml(blurb.guidelines_for_submission.file_name)}</small>
             <br></br>
-            <input id="file_name" name="file_name" type="text" maxlength="255" autocomplete="off">
+
+            <input id="file_name" name="file_name" type="text" maxlength="255" autocomplete="off" value="${escapeHtml(groupedFileName)}"
+            ${artifact_grouping ? ' disabled' : ''}>
           </label>
 
           <label for="dataset_date">When was the dataset published? <small>(optional)</small>
             <br></br>
               <small>${escapeHtml(blurb.guidelines_for_submission.dataset_date)}</small>
             <br></br>
-            <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD">
+            
+            <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD" value="${escapeHtml(groupedYear)}"
+            ${artifact_grouping ? ' disabled' : ''}>
           </label>
 
           <label for="dataset_description">Dataset description <small>(optional)</small>
             <br></br>
               <small>${escapeHtml(blurb.guidelines_for_submission.dataset_description)}</small>
             <br></br>
-            <textarea id="dataset_description" name="dataset_description" maxlength="12000" rows="5"></textarea>
+
+            <textarea id="dataset_description" name="dataset_description" maxlength="12000" rows="5">${escapeHtml(groupedDescription)}</textarea
+            ${artifact_grouping ? ' disabled' : ''}>
           </label>
 
           <label for="dataset_kind">Dataset access
@@ -75,8 +126,9 @@ export function SubmitPage(organizations: Organization[], message = "") {
             <br></br>
             <select id="dataset_kind" name="dataset_kind">
               <option value="">Select access</option>
-              <option value="public">Public</option>
-              <option value="private">Private</option>
+              <option value="public"${groupedKind === 'public' ? ' selected' : ''}>Public</option>
+              <option value="private"${groupedKind === 'private' ? ' selected' : ''}>Private</option>
+              <option value="unknown"${groupedKind === 'unknown' ? ' selected' : ''}>Unknown</option>
             </select>
           </label>
 
@@ -86,10 +138,10 @@ export function SubmitPage(organizations: Organization[], message = "") {
             <br></br>
             <select id="dataset_status" name="dataset_status">
               <option value="">Select status</option>
-              <option value="available">Available</option>
-              <option value="study">Study</option>
-              <option value="removed">Removed</option>
-              <option value="unknown">Unknown</option>
+              <option value="available"${groupedStatus === 'available' ? ' selected' : ''}>Available</option>
+              <option value="study"${groupedStatus === 'study' ? ' selected' : ''}>Study</option>
+              <option value="removed"${groupedStatus === 'removed' ? ' selected' : ''}>Removed</option>
+              <option value="unknown"${groupedStatus === 'unknown' ? ' selected' : ''}>Unknown</option>
             </select>
           </label>
 
@@ -97,13 +149,15 @@ export function SubmitPage(organizations: Organization[], message = "") {
             <br></br>
               <small>${escapeHtml(blurb.guidelines_for_submission.funding)}</small>
             <br></br>
-            <input id="funding" name="funding" type="number" min="0" step="0.01" value="">
+            
+            <input id="funding" name="funding" type="number" min="0" step="0.01" value="${escapeHtml(groupedFunding)}"></input
+            ${artifact_grouping ? ' disabled' : ''}>
           </label>
 
           <label for="tags_input">Tags</label>
               <small>${escapeHtml(blurb.guidelines_for_submission.tags)}</small>
             <br></br>
-          <div id="tags" aria-live="polite"></div>
+          <div id="tags" data-tags="${escapeHtml(JSON.stringify(groupedTags))}" aria-live="polite"></div>
           <input id="tags_input" type="text" maxlength="25" autocomplete="off" placeholder="Type a tag and press Enter">
 
           <label for="artifact-file">File
@@ -147,15 +201,26 @@ export function SubmitPage(organizations: Organization[], message = "") {
         const submissionTypeInputs = document.querySelectorAll('input[name="submission_type"]');
         const fileSubmissionFields = document.getElementById('file-submission-fields');
         const urlSubmissionFields = document.getElementById('url-submission-fields');
-        const active = [];
+        const datasetMetadataFieldIds = ['dataset_description', 'dataset_kind', 'dataset_status', 'funding', 'tags_input'];
+        
+        const selectedDatasetId = document.querySelector('input[name="target_dataset_id"]');
+        const datasetGroupOrganization = document.querySelector('[data-group-organization]');
+        const fileNameInput = document.getElementById('file_name');
+        const yearInput = document.getElementById('dataset_date');
 
+        const active = JSON.parse(tagList.dataset.tags || '[]');
+
+        // Keep grouping-controlled fields locked when the submission type changes
         const updateSubmissionFields = () => {
             const isUrl = document.querySelector('input[name="submission_type"]:checked').value === 'url';
+            const hasSelectedDataset = selectedDatasetId.value.trim() !== '';
             fileSubmissionFields.hidden = isUrl;
             urlSubmissionFields.hidden = !isUrl;
             fileSubmissionFields.querySelectorAll('input, select, textarea').forEach((input) => {
-              input.disabled = isUrl;
+              input.disabled = isUrl || (hasSelectedDataset && (input.id === 'file_name' || input.id === 'dataset_date' || input.id === 'dataset_description' || datasetMetadataFieldIds.includes(input.id)));
             });
+            organizationSelect.disabled = hasSelectedDataset;
+            datasetGroupOrganization.disabled = !hasSelectedDataset;
             urlSubmissionFields.querySelectorAll('input').forEach((input) => {
               input.disabled = !isUrl;
               if (input.type === 'url') input.required = isUrl;
@@ -178,6 +243,27 @@ export function SubmitPage(organizations: Organization[], message = "") {
               otherOrganizationInput.value = '';
               otherOrganizationAcronymInput.value = '';
             }
+        });
+
+        // Lock the source and dataset name to the selected grouping while preserving their submitted values
+        document.addEventListener('dataset-group-selection', (event) => {
+            const organizationId = event.detail.organizationId;
+            const hasSelectedDataset = selectedDatasetId.value.trim() !== '';
+            datasetGroupOrganization.value = hasSelectedDataset ? organizationId : '';
+            fileNameInput.value = hasSelectedDataset ? event.detail.fileName : '';
+            yearInput.value = hasSelectedDataset ? event.detail.yearInput : '';
+            document.getElementById('dataset_description').value = hasSelectedDataset ? event.detail.metadata.description : '';
+            document.getElementById('dataset_kind').value = hasSelectedDataset ? event.detail.metadata.kind : '';
+            document.getElementById('dataset_status').value = hasSelectedDataset ? event.detail.metadata.status : '';
+            document.getElementById('funding').value = hasSelectedDataset ? event.detail.metadata.funding : '';
+            active.splice(0, active.length, ...(hasSelectedDataset ? event.detail.metadata.tags : []));
+
+            if (hasSelectedDataset) {
+              organizationSelect.value = organizationId;
+              organizationSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            updateSubmissionFields();
+            renderChips();
         });
 
         tagsInput.addEventListener('keydown', function (e) {
@@ -210,10 +296,14 @@ export function SubmitPage(organizations: Organization[], message = "") {
                 remove.className = 'filter-chip_remove';
                 remove.setAttribute('aria-label', 'Remove ' + tag + ' tag');
                 remove.textContent = 'x';
-                remove.addEventListener('click', () => {
-                    active.splice(active.indexOf(tag), 1);
-                    renderChips();
-                });
+                if (!tagsInput.disabled) {
+                    remove.addEventListener('click', () => {
+                        active.splice(active.indexOf(tag), 1);
+                        renderChips();
+                    });
+                } else {
+                    remove.disabled = true;
+                }
 
                 chip.append(label, remove);
                 const hidden = document.createElement('input');
@@ -224,6 +314,7 @@ export function SubmitPage(organizations: Organization[], message = "") {
                 tagList.append(chip);
             }
         };
+        renderChips();
       </script>
 
     </section>

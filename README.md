@@ -91,7 +91,7 @@ While `npm run dev` is running, edits under `src/` restart Hono and automaticall
 1. Start the frontend:
     ```
     npm run dev
-    docker compose exec db psql -U archive -d disability_archive -f /docker-entrypoint-initdb.d/003_user_cookies.sql     
+    docker compose exec db psql -U archive -d disability_archive -f /docker-entrypoint-initdb.d/003_user_cookies.sql -f /docker-entrypoint-initdb.d/004_artifact_change_log.sql
     ```
 
 2. To start the backend:

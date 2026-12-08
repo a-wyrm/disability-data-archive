@@ -106,6 +106,42 @@ main.container {
 .submit-form input {
 	margin-top: .4rem;
 }
+/* Show matching dataset names in a compact searchable results list */
+.dataset-selector [role="listbox"] {
+	border: var(--pico-border-width) solid var(--pico-form-element-border-color);
+	max-height: 14rem;
+	overflow-y: auto;
+}
+.dataset-selector [role="option"] {
+	display: block;
+	margin: 0;
+	text-align: left;
+	width: 100%;
+}
+/* Respect hidden states for empty searches, unmatched results, and selected-state controls */
+.dataset-selector [hidden] {
+	display: none !important;
+}
+/* Keep the chosen dataset beside a small control that clears the selection */
+.dataset-selector [data-dataset-selector-selection] {
+	align-items: center;
+	display: flex;
+	gap: .5rem;
+}
+.dataset-selector [data-dataset-selector-clear] {
+	width: 23px;
+	height: 23px;
+	margin-bottom: 0;
+	padding: 4px;
+	border: 2px solid #eef5df;
+	background-color: #000d80;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	line-height: 1;
+	padding-bottom: 10px;
+	margin-top: 3px;
+}
 .form-message {
 	border-left: 4px solid;
 	margin: 2rem 0;
