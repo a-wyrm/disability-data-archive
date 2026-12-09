@@ -26,7 +26,6 @@ CREATE TABLE org_acronym (
   org_full VARCHAR(300) NOT NULL UNIQUE
 );
 
-
 -- insert orgs into org acronym table
 INSERT INTO org_acronym (acronym, org_full)
 VALUES
@@ -55,11 +54,30 @@ VALUES
   ('USPS',  'United States Postal Service'),
   ('NIST',  'National Institute of Standards and Technology'),
   ('NSF',   'National Science Foundation'),
-  ('OSHA',  'Occupational Safety and Health Administration');
+  ('OSHA',  'Occupational Safety and Health Administration'),
   ('USCB',  'The United States Census Bureau');
 
+
+
+CREATE TABLE disability_categories (
+  id SERIAL PRIMARY KEY,
+  acronym VARCHAR(50) NOT NULL UNIQUE,
+  description VARCHAR(12000) NOT NULL UNIQUE
+
+);
+
+INSERT INTO disability_categories (acronym, description)
+VALUES
+  ('General',   'A marker for generic, non-specific disabilities'),
+  ('BLV',   'Blind and vision-related disabilities'),
+  ('DHH',   'D/deaf and hearing-related disabilities'),
+  ('Autism',   'Autism spectrum Disorder'),
+  ('Mental Health',   'Mental health-related disabilities'),
+  ('IDD',  'Intellectual and developmental disabilities'),
+  ('Physical',  'Physical disabilties');
+
 -- A grouping is the public dataset record. Every artifact belongs to one,
--- including a grouping containing only a single artifact.
+-- including a grouping containing only a single artifact
 CREATE TABLE artifact_grouping (
   dataset_id SERIAL PRIMARY KEY,
   file_name VARCHAR(512) NOT NULL,
@@ -73,7 +91,8 @@ CREATE TABLE artifact_grouping (
   dataset_kind VARCHAR(300),
   dataset_status VARCHAR(20),
   folder_path VARCHAR(512),
-  funding NUMERIC
+  funding NUMERIC,
+  disability_kind_cataloged VARCHAR(300) references disability_categories(acronym)
 );
 
 -- Main artifacts table
@@ -92,6 +111,7 @@ CREATE TABLE disability_artifacts (
   dataset_description VARCHAR(12000),
   dataset_kind VARCHAR(300),
   dataset_status VARCHAR(20),
+  disability_kind_cataloged VARCHAR(300),
   funding NUMERIC(19, 2)
 );
 
@@ -137,7 +157,8 @@ ALTER TABLE disability_artifacts
   ADD COLUMN IF NOT EXISTS dataset_description VARCHAR(12000),
   ADD COLUMN IF NOT EXISTS dataset_kind VARCHAR(300),
   ADD COLUMN IF NOT EXISTS dataset_status VARCHAR(20),
-  ADD COLUMN IF NOT EXISTS funding NUMERIC(19, 2);
+  ADD COLUMN IF NOT EXISTS funding NUMERIC(19, 2),
+  ADD COLUMN IF NOT EXISTS disability_kind_cataloged VARCHAR(300);
 
 ALTER TABLE artifact_grouping
   ADD COLUMN IF NOT EXISTS funding NUMERIC(19, 2);
@@ -171,3 +192,54 @@ BEGIN
     UPDATE disability_artifacts SET dataset_id = new_dataset_id WHERE id = artifact.id;
   END LOOP;
 END $$;
+
+
+ALTER TABLE artifact_grouping
+  ADD COLUMN IF NOT EXISTS disability_kind_cataloged VARCHAR(300);
+
+ALTER TABLE disability_artifacts
+  ADD COLUMN IF NOT EXISTS disability_kind_cataloged VARCHAR(300);
+
+-- Preserve legacy category values and provide a general value for unclassified datasets
+INSERT INTO disability_categories (acronym, description)
+SELECT DISTINCT category, category
+FROM (
+  SELECT disability_kind_cataloged AS category
+  FROM artifact_grouping
+  WHERE disability_kind_cataloged IS NOT NULL AND disability_kind_cataloged <> ''
+) existing_categories
+ON CONFLICT DO NOTHING;
+
+UPDATE artifact_grouping
+SET disability_kind_cataloged = CASE
+  WHEN disability_kind_cataloged IS NULL OR disability_kind_cataloged = '' OR lower(disability_kind_cataloged) = 'general'
+    THEN 'general'
+  ELSE disability_kind_cataloged
+END;
+
+UPDATE disability_artifacts AS artifact
+SET disability_kind_cataloged = grouping.disability_kind_cataloged
+FROM artifact_grouping AS grouping
+WHERE artifact.dataset_id = grouping.dataset_id
+  AND artifact.disability_kind_cataloged IS NULL;
+
+ALTER TABLE artifact_grouping
+  ALTER COLUMN disability_kind_cataloged SET DEFAULT 'general';
+
+-- Store each selected catalog category as a separate relation to support multiple values
+CREATE TABLE IF NOT EXISTS artifact_grouping_disability_categories (
+  dataset_id INTEGER NOT NULL REFERENCES artifact_grouping(dataset_id) ON DELETE CASCADE,
+  disability_category_id INTEGER NOT NULL REFERENCES disability_categories(id),
+  PRIMARY KEY (dataset_id, disability_category_id)
+);
+
+-- Backfill the normalized relation from the previous single-category field
+INSERT INTO artifact_grouping_disability_categories (dataset_id, disability_category_id)
+SELECT grouping.dataset_id, category.id
+FROM artifact_grouping AS grouping
+JOIN disability_categories AS category
+  ON category.acronym = CASE
+    WHEN lower(grouping.disability_kind_cataloged) = 'general' THEN 'general'
+    ELSE grouping.disability_kind_cataloged
+  END
+ON CONFLICT DO NOTHING;

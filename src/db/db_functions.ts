@@ -9,10 +9,50 @@ export async function getOrganizations() {
     .execute();
 }
 
+// Return the reusable disability-category options shown in submission and edit forms
+export async function getDisabilityCategories() {
+  return await db.selectFrom('disability_categories')
+    .select(['id', 'acronym', 'description'])
+    .orderBy('description', 'asc')
+    .execute();
+}
+
+// Resolve selected catalog values and add a user-entered "other" value to the shared catalog
+export async function resolveDisabilityCategories(values: string[], otherCategory: string | null) {
+  return await db.transaction().execute(async (trx) => {
+    const categories = [...new Set(values.filter((value) => value !== 'other'))];
+    if (values.includes('other')) {
+      if (!otherCategory) return null;
+      const existing = await trx.selectFrom('disability_categories')
+        .select('acronym')
+        .where((eb) => eb.or([
+          eb(sql`lower(acronym)`, '=', otherCategory.toLowerCase()),
+          eb(sql`lower(description)`, '=', otherCategory.toLowerCase()),
+        ]))
+        .executeTakeFirst();
+      if (existing) {
+        categories.push(existing.acronym);
+      } else {
+        await trx.insertInto('disability_categories')
+          .values({ acronym: otherCategory, description: otherCategory })
+          .execute();
+        categories.push(otherCategory);
+      }
+    }
+
+    const normalized = [...new Set(categories.length > 0 ? categories : ['general'])];
+    const knownCategories = await trx.selectFrom('disability_categories')
+      .select('acronym')
+      .where('acronym', 'in', normalized)
+      .execute();
+    return knownCategories.length === normalized.length ? normalized : null;
+  });
+}
+
 // Return published dataset names and organizations for the submission selector
 export async function getPublishedDatasetOptions() {
   const datasets = await db.selectFrom('artifact_grouping')
-    .select(['dataset_id', 'file_name', 'org_id', 'dataset_date', 'dataset_description', 'dataset_kind', 'dataset_status', 'funding'])
+    .select(['dataset_id', 'file_name', 'org_id', 'dataset_date', 'dataset_description', 'dataset_kind', 'dataset_status', 'funding', 'disability_kind_cataloged'])
     .where('reviewed', '=', true)
     .orderBy('file_name', 'asc')
     .execute();
@@ -29,16 +69,28 @@ export async function getPublishedDatasetOptions() {
     .where('disability_artifacts.dataset_id', 'in', datasetIds)
     .orderBy('disability_artifacts.id', 'asc')
     .execute();
+  const datasetCategories = await db.selectFrom('artifact_grouping_disability_categories')
+    .innerJoin('disability_categories', 'disability_categories.id', 'artifact_grouping_disability_categories.disability_category_id')
+    .select(['artifact_grouping_disability_categories.dataset_id', 'disability_categories.acronym'])
+    .where('artifact_grouping_disability_categories.dataset_id', 'in', datasetIds)
+    .execute();
   const tagsByDatasetId = new Map<number, Set<string>>();
   for (const { dataset_id, name } of datasetTags) {
     const tags = tagsByDatasetId.get(dataset_id) ?? new Set<string>();
     tags.add(name);
     tagsByDatasetId.set(dataset_id, tags);
   }
+  const categoriesByDatasetId = new Map<number, Set<string>>();
+  for (const { dataset_id, acronym } of datasetCategories) {
+    const categories = categoriesByDatasetId.get(dataset_id) ?? new Set<string>();
+    categories.add(acronym);
+    categoriesByDatasetId.set(dataset_id, categories);
+  }
 
   return datasets.map((dataset) => ({
     ...dataset,
     tags: [...(tagsByDatasetId.get(dataset.dataset_id) ?? [])],
+    disability_kind_cataloged: [...(categoriesByDatasetId.get(dataset.dataset_id) ?? [dataset.disability_kind_cataloged ?? 'general'])],
   }));
 }
 
@@ -199,13 +251,26 @@ export async function createArtifactGroup(
       tagNames: string[],
       groupingFileName: string,
       folderPath: string | null = null,
+      disabilityKindCataloged: string[] = ['general'],
   ) {
     return await db.transaction().execute(async (trx) => {
+      // Keep the legacy single-value column aligned with the first selected catalog category.
+      const categoryValues = disabilityKindCataloged.length > 0 ? disabilityKindCataloged : ['general'];
+      const categoryRows = await trx.selectFrom('disability_categories')
+        .select('id')
+        .where('acronym', 'in', categoryValues)
+        .execute();
+      if (categoryRows.length !== categoryValues.length) {
+        throw new Error('A selected disability category is not in the catalog');
+      }
       // A grouping is one reviewable dataset containing all files in a leaf folder.
       const group = await trx.insertInto('artifact_grouping')
-      .values({ ...metadata, file_name: groupingFileName, folder_path: folderPath })
+      .values({ ...metadata, disability_kind_cataloged: categoryValues[0], file_name: groupingFileName, folder_path: folderPath })
       .returningAll()
       .executeTakeFirstOrThrow();
+      await trx.insertInto('artifact_grouping_disability_categories')
+        .values(categoryRows.map((category) => ({ dataset_id: group.dataset_id, disability_category_id: category.id })))
+        .execute();
 
       // insert artifacts into disability_artifacts table
       for (const artifact of artifacts) {
@@ -218,6 +283,7 @@ export async function createArtifactGroup(
             dataset_description: metadata.dataset_description,
             dataset_kind: metadata.dataset_kind,
             dataset_status: metadata.dataset_status,
+            disability_kind_cataloged: categoryValues[0],
             funding: null,
           })
           .returningAll()
@@ -275,6 +341,7 @@ export async function addArtifactsToDataset(
           dataset_description: group.dataset_description,
           dataset_kind: group.dataset_kind ?? 'unknown',
           dataset_status: group.dataset_status ?? 'unknown',
+          disability_kind_cataloged: group.disability_kind_cataloged ?? 'general',
           funding: null,
         })
         .returning('id')
@@ -304,7 +371,20 @@ export async function findArtifactGroup(datasetId: number) {
   const tags = artifacts.length === 0 ? [] : await db.selectFrom('artifact_tags')
     .innerJoin('tags', 'tags.id', 'artifact_tags.tag_id')
     .select(['tags.id', 'tags.name']).where('artifact_tags.artifact_id', '=', artifacts[0].id).execute();
-  return { ...group, artifacts, tags };
+  const categories = await db.selectFrom('artifact_grouping_disability_categories')
+    .innerJoin('disability_categories', 'disability_categories.id', 'artifact_grouping_disability_categories.disability_category_id')
+    .select('disability_categories.acronym')
+    .where('artifact_grouping_disability_categories.dataset_id', '=', datasetId)
+    .execute();
+  const disabilityKindCataloged = categories.map((category) => category.acronym);
+  return {
+    ...group,
+    artifacts,
+    tags,
+    disability_kind_cataloged: disabilityKindCataloged.length > 0
+      ? disabilityKindCataloged
+      : [group.disability_kind_cataloged ?? 'general'],
+  };
 }
 
 export async function updateDatasetMetadata(
@@ -315,6 +395,7 @@ export async function updateDatasetMetadata(
     org_id: string;
     dataset_description: string | null;
     tags: string[];
+    disability_kind_cataloged: string[];
     fundingByArtifact: Array<{ id: number; funding: string | null }>;
   },
 ) {
@@ -349,6 +430,21 @@ export async function updateDatasetMetadata(
       tags.push(tag.name);
       previousTagsByArtifact.set(tag.artifact_id, tags);
     }
+    const previousCategories = await trx.selectFrom('artifact_grouping_disability_categories')
+      .innerJoin('disability_categories', 'disability_categories.id', 'artifact_grouping_disability_categories.disability_category_id')
+      .select('disability_categories.acronym')
+      .where('artifact_grouping_disability_categories.dataset_id', '=', datasetId)
+      .execute();
+    const categoryValues = metadata.disability_kind_cataloged.length > 0
+      ? [...new Set(metadata.disability_kind_cataloged)]
+      : ['general'];
+    const categoryRows = await trx.selectFrom('disability_categories')
+      .select('id')
+      .where('acronym', 'in', categoryValues)
+      .execute();
+    if (categoryRows.length !== categoryValues.length) {
+      return false;
+    }
 
     const changedAt = new Date();
     await trx.updateTable('artifact_grouping')
@@ -356,6 +452,7 @@ export async function updateDatasetMetadata(
         file_name: metadata.file_name,
         org_id: metadata.org_id,
         dataset_description: metadata.dataset_description,
+        disability_kind_cataloged: categoryValues[0],
         updated_at: changedAt,
       })
       .where('dataset_id', '=', datasetId)
@@ -367,9 +464,16 @@ export async function updateDatasetMetadata(
       .set({
         org_id: metadata.org_id,
         dataset_description: metadata.dataset_description,
+        disability_kind_cataloged: categoryValues[0],
         updated_at: changedAt,
       })
       .where('dataset_id', '=', datasetId)
+      .execute();
+    await trx.deleteFrom('artifact_grouping_disability_categories')
+      .where('dataset_id', '=', datasetId)
+      .execute();
+    await trx.insertInto('artifact_grouping_disability_categories')
+      .values(categoryRows.map((category) => ({ dataset_id: datasetId, disability_category_id: category.id })))
       .execute();
 
     for (const artifact of metadata.fundingByArtifact) {
@@ -439,6 +543,11 @@ export async function updateDatasetMetadata(
       const newTags = [...metadata.tags].sort();
       if (JSON.stringify(oldTags) !== JSON.stringify(newTags)) {
         addChange('Tags', oldTags.length ? oldTags.join(', ') : null, newTags.length ? newTags.join(', ') : null);
+      }
+      const oldCategories = previousCategories.map((category) => category.acronym).sort();
+      const newCategories = [...categoryValues].sort();
+      if (JSON.stringify(oldCategories) !== JSON.stringify(newCategories)) {
+        addChange('Disability categories', oldCategories.length ? oldCategories.join(', ') : null, newCategories.join(', '));
       }
 
       addChange('Funding', artifact.funding, fundingByArtifact.get(artifact.id) ?? null);

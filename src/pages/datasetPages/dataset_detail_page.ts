@@ -1,5 +1,5 @@
 import { escapeHtml } from "../../utilities/escape_html.js";
-import type { Organization } from "../../db/db.js";
+import type { DisabilityCategory, Organization } from "../../db/db.js";
 import { TagWrangler } from "../../components/tag_wrangler.js";
 
 type DatasetDetail = {
@@ -8,6 +8,7 @@ type DatasetDetail = {
 	org_id: string;
 	dataset_date: string | null;
 	dataset_description: string | null;
+	disability_kind_cataloged: string[];
 	funding: string | null;
 	added_at: Date;
 	created_at: Date;
@@ -19,6 +20,7 @@ type DatasetDetail = {
 type DatasetEditOptions = {
 	organizations: Organization[];
 	knownTags: string[];
+	disabilityCategories: DisabilityCategory[];
 };
 
 function formatDate(value: Date) {
@@ -36,6 +38,13 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 	const description = dataset.dataset_description
 		? `<p>${escapeHtml(dataset.dataset_description)}</p>`
 		: '<p>No description provided.</p>';
+	const disabilityCategories = dataset.disability_kind_cataloged.length > 0
+		? dataset.disability_kind_cataloged
+		: ['general'];
+	// Render the catalog as a multi-select and retain the dataset's current values for editing.
+	const disabilityCategoryOptions = editOptions?.disabilityCategories.map((category) =>
+		`<option value="${escapeHtml(category.acronym)}"${disabilityCategories.includes(category.acronym) ? ' selected' : ''}>${escapeHtml(category.description)}</option>`
+	).join('') ?? '';
 	const source = editOptions
 		? `<label for="dataset-source">Source
 			<select id="dataset-source" name="org_id" required>
@@ -84,6 +93,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 						<div><dt>Files</dt><dd>${dataset.artifacts.length}</dd></div>
 						<div><dt>Dataset date</dt><dd>${escapeHtml(dataset.dataset_date ?? 'Unknown')}</dd></div>
 						<div><dt>Funding amount</dt><dd>${escapeHtml(dataset.funding ?? 'Not provided')}</dd></div>
+						<div><dt>Disability categories</dt><dd>${escapeHtml(disabilityCategories.join(', '))}</dd></div>
 						${editOptions ? '' : `<div><dt>Subject</dt><dd class="detail-tags">${tags}</dd></div>`}
 					</dl>
 					${editOptions
@@ -94,6 +104,16 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 							${source}
 							<h2>Tags</h2>
 							${TagWrangler(dataset.tags.map((tag) => tag.name), editOptions.knownTags)}
+							<label for="dataset-disability-kind">Disability categories
+								<small>Select one or more. If none are selected, the dataset is categorized as general.</small>
+								<select id="dataset-disability-kind" name="disability_kind_cataloged" multiple size="5">
+									${disabilityCategoryOptions}
+									<option value="other">Other</option>
+								</select>
+							</label>
+							<label id="dataset-other-disability-kind-label" for="dataset-other-disability-kind" hidden>Other disability category
+								<input id="dataset-other-disability-kind" name="other_disability_kind" maxlength="50">
+							</label>
 							<h2>Description</h2>
 							<label for="dataset-description">Dataset description
 								<textarea id="dataset-description" name="description" maxlength="12000">${escapeHtml(dataset.dataset_description ?? '')}</textarea>
@@ -104,7 +124,19 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 								<input id="funding-${artifact.id}" name="funding_${artifact.id}" type="number" min="0" step="0.01" value="${escapeHtml(artifact.funding ?? '')}">
 							</label>`).join('')}
 							<button type="submit">Save changes</button>
-						</form>`
+						</form>
+						<!-- Reveal custom category entry only when the user selects "Other". -->
+						<script>
+							const disabilityKindSelect = document.getElementById('dataset-disability-kind');
+							const otherDisabilityKindLabel = document.getElementById('dataset-other-disability-kind-label');
+							const otherDisabilityKindInput = document.getElementById('dataset-other-disability-kind');
+							disabilityKindSelect.addEventListener('change', () => {
+								const isOther = [...disabilityKindSelect.selectedOptions].some((option) => option.value === 'other');
+								otherDisabilityKindLabel.hidden = !isOther;
+								otherDisabilityKindInput.required = isOther;
+								if (!isOther) otherDisabilityKindInput.value = '';
+							});
+						</script>`
 						: description}
 					${editOptions ? '' : `<h2>Subject</h2><p class="detail-tags">${tags}</p>`}
 				</div>

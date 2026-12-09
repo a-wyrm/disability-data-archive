@@ -16,9 +16,9 @@ import { DefaultAzureCredential } from '@azure/identity';
 import { Header } from './components/header.js';
 import { addArtifactsToDataset, createArtifactGroup, createReviewComment, createUser, findArtifactGroup,
         findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
-        getAllTags, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
+        getAllTags, getDisabilityCategories, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
         getArtifactChangeLog, getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts,
-        updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
+        resolveDisabilityCategories, updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
 import { escapeHtml } from "./utilities/escape_html.js";
 import { clearSession, getSession, hashPassword, setSessionCookie, verifyPassword } from './utilities/auth.js';
 
@@ -492,7 +492,8 @@ app.get('/datasets/:id', async (c) => {
   const user = session ? await getUserById(session.userId) : undefined;
   const canEditMetadata = Boolean(user && user.reputation >= 50);
   const editOptions = canEditMetadata
-    ? await Promise.all([getOrganizations(), getAllTags()]).then(([organizations, knownTags]) => ({ organizations, knownTags }))
+    ? await Promise.all([getOrganizations(), getAllTags(), getDisabilityCategories()])
+      .then(([organizations, knownTags, disabilityCategories]) => ({ organizations, knownTags, disabilityCategories }))
     : undefined;
 
   return c.html(layout(DatasetDetailPage(dataset, editOptions), res));
@@ -514,14 +515,29 @@ app.post('/datasets/:id/metadata', async (c) => {
     return c.notFound();
   }
 
-  const body = await c.req.parseBody();
+  const body = await c.req.parseBody({ all: true });
   const fileName = typeof body.file_name === 'string' ? body.file_name.trim() : '';
   const orgId = typeof body.org_id === 'string' ? body.org_id.trim() : '';
   const description = typeof body.description === 'string' ? body.description.trim() : null;
   const tagsValue = typeof body.tags === 'string' ? body.tags : '';
   const rawTags = tagsValue.split(',').map((tag) => tag.trim()).filter(Boolean);
   const tags = [...new Set(rawTags)];
+
+  // Parse the multi-select and treat an empty selection as the default general category
+  const selectedCategoryValues = (Array.isArray(body.disability_kind_cataloged) ? body.disability_kind_cataloged : [body.disability_kind_cataloged])
+    .filter((value): value is string => typeof value === 'string')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const selectedCategories = selectedCategoryValues.length > 0 ? selectedCategoryValues : ['general'];
+  const otherDisabilityCategory = typeof body.other_disability_kind === 'string'
+    ? body.other_disability_kind.trim()
+    : '';
   const [organizations, dataset] = await Promise.all([getOrganizations(), findArtifactGroup(id)]);
+  
+  if (!dataset) {
+    return c.notFound();
+  }
+
   const validOrganization = organizations.some((organization) => organization.acronym === orgId);
   const fundingByArtifact = dataset?.artifacts.map((artifact) => ({
     id: artifact.id,
@@ -531,15 +547,24 @@ app.post('/datasets/:id/metadata', async (c) => {
   if (!fileName || fileName.length > 512 || !validOrganization
     || description === null || description.length > 12000
     || fundingByArtifact.some((artifact) => artifact.funding === undefined)
-    || tagsValue.length > 2000 || rawTags.some((tag) => tag.length > 25) || tags.length > 80) {
+    || tagsValue.length > 2000 || rawTags.some((tag) => tag.length > 25) || tags.length > 80
+    || selectedCategories.length > 80 || selectedCategories.some((category) => category.length > 50)
+    || otherDisabilityCategory.length > 50) {
     return c.text('The dataset metadata is invalid.', 400);
   }
 
-  if (!dataset || !await updateDatasetMetadata(id, session.userId, {
+  // Resolve custom categories through the shared catalog before saving the edit.
+  const disabilityKindCataloged = await resolveDisabilityCategories(selectedCategories, otherDisabilityCategory || null);
+  if (!disabilityKindCataloged) {
+    return c.text('Select valid disability categories and provide a name for "Other".', 400);
+  }
+
+  if (!await updateDatasetMetadata(id, session.userId, {
     file_name: fileName,
     org_id: orgId,
     dataset_description: description || null,
     tags,
+    disability_kind_cataloged: disabilityKindCataloged,
     fundingByArtifact: fundingByArtifact.map((artifact) => ({
       id: artifact.id,
       funding: artifact.funding ?? null,
@@ -867,7 +892,7 @@ app.get('/submit', async (c) => {
 
   const session = await getSession(c);
   const res = checkAuth(session?.token);
-  const datasets = await getPublishedDatasetOptions();
+  const [datasets, disabilityCategories] = await Promise.all([getPublishedDatasetOptions(), getDisabilityCategories()]);
   const selectedDatasetId = c.req.query('dataset_id') ?? '';
   // Load a published grouping only when the query parameter is a numeric dataset id
   const artifactGrouping = /^\d+$/.test(selectedDatasetId)
@@ -875,7 +900,7 @@ app.get('/submit', async (c) => {
     : null;
 
   // Preselect the dataset when submission starts from its detail page
-  return c.html(layout(SubmitPage(await getOrganizations(), '', datasets, selectedDatasetId, artifactGrouping), res));
+  return c.html(layout(SubmitPage(await getOrganizations(), '', datasets, selectedDatasetId, artifactGrouping, disabilityCategories), res));
 });
 
 app.post('/submit', async (c) => {
@@ -887,9 +912,13 @@ app.post('/submit', async (c) => {
   if (recentAttempts.length >= 5) {
     const session = await getSession(c);
     const res = checkAuth(session?.token);
-    const [organizations, datasets] = await Promise.all([getOrganizations(), getPublishedDatasetOptions()]);
+    const [organizations, datasets, disabilityCategories] = await Promise.all([
+      getOrganizations(),
+      getPublishedDatasetOptions(),
+      getDisabilityCategories(),
+    ]);
 
-    return c.html(layout(SubmitPage(organizations, submitError('Too many submissions from this address. Please try again later.'), datasets), res), 429);
+    return c.html(layout(SubmitPage(organizations, submitError('Too many submissions from this address. Please try again later.'), datasets, undefined, null, disabilityCategories), res), 429);
   }
   recentAttempts.push(now);
   submissionAttempts.set(ip, recentAttempts);
@@ -899,13 +928,17 @@ app.post('/submit', async (c) => {
   const bodyText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
   // Read the optional target grouping selected in the searchable menu
   const selectedDatasetId = bodyText(body.target_dataset_id);
-  const [organizations, datasets] = await Promise.all([getOrganizations(), getPublishedDatasetOptions()]);
+  const [organizations, datasets, disabilityCategories] = await Promise.all([
+    getOrganizations(),
+    getPublishedDatasetOptions(),
+    getDisabilityCategories(),
+  ]);
   // Load the selected grouping so error responses retain the locked organization value
   const targetDatasetId = selectedDatasetId && /^\d+$/.test(selectedDatasetId) ? Number(selectedDatasetId) : null;
   const artifactGrouping = targetDatasetId === null ? null : await findArtifactGroup(targetDatasetId);
   
   // Keep the published dataset options and selected value on validation responses
-  const renderSubmitPage = (message = '') => SubmitPage(organizations, message, datasets, selectedDatasetId, artifactGrouping);
+  const renderSubmitPage = (message = '') => SubmitPage(organizations, message, datasets, selectedDatasetId, artifactGrouping, disabilityCategories);
 
   if (typeof body.website === 'string' && body.website.trim() !== '') {
     const session = await getSession(c);
@@ -928,6 +961,17 @@ app.post('/submit', async (c) => {
   const datasetDescription = bodyText(body.dataset_description) || 'temp';
   const datasetKind = bodyText(body.dataset_kind) || 'unknown';
   const datasetStatus = bodyText(body.dataset_status) || 'unknown';
+
+  // Treat omitted or empty category selections as the general category
+  const selectedCategoryValues = (Array.isArray(body.disability_kind_cataloged)
+    ? body.disability_kind_cataloged
+    : [body.disability_kind_cataloged])
+    .filter((value): value is string => typeof value === 'string')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const selectedCategories = selectedCategoryValues.length > 0 ? selectedCategoryValues : ['general'];
+  
+  const otherDisabilityCategory = bodyText(body.other_disability_kind);
   const funding = parseFundingAmount(body.funding);
   let validWebsiteUrl = false;
   if (isUrlSubmission) {
@@ -986,6 +1030,21 @@ app.post('/submit', async (c) => {
   }
   else if (!isDatasetAddition && !isUrlSubmission && datasetDate && datasetDate.toLowerCase() !== 'unknown' && !/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(datasetDate)) {
     return c.html(layout(renderSubmitPage(submitError('Use a date in YYYY, YYYY-MM, YYYY-MM-DD format, or enter unknown.')), res), 400);
+  }
+  else if (!isDatasetAddition && (selectedCategories.length > 80
+    || selectedCategories.some((category) => category.length > 50)
+    || otherDisabilityCategory.length > 50
+    || (selectedCategories.includes('other') && !otherDisabilityCategory))) {
+    return c.html(layout(renderSubmitPage(submitError('Select valid disability categories and provide a name for "Other".')), res), 400);
+  }
+
+  let resolvedDisabilityCategories = ['general'];
+  if (!isDatasetAddition) {
+    const categories = await resolveDisabilityCategories(selectedCategories, otherDisabilityCategory || null);
+    if (!categories) {
+      return c.html(layout(renderSubmitPage(submitError('Select valid disability categories and provide a name for "Other".')), res), 400);
+    }
+    resolvedDisabilityCategories = categories;
   }
 
   let uploadedArtifacts: Awaited<ReturnType<typeof getUploadedArtifacts>> = [];
@@ -1047,7 +1106,7 @@ app.post('/submit', async (c) => {
         dataset_status: isUrlSubmission ? 'unknown' : datasetStatus,
         funding: isUrlSubmission ? null : funding ?? null,
         org_id: resolvedOrg,
-      }, storedArtifacts, isUrlSubmission ? [] : tags, isUrlSubmission ? websiteUrl : fileName);
+      }, storedArtifacts, isUrlSubmission ? [] : tags, isUrlSubmission ? websiteUrl : fileName, null, resolvedDisabilityCategories);
     }
 
   }

@@ -14,6 +14,12 @@ export interface OrgTable {
   org_full: string;
 }
 
+export interface DisabilityCategoryTable {
+  id: Generated<number>;
+  acronym: string;
+  description: string;
+}
+
 export interface DisabilityArtifactsTable {
   id: Generated<number>;
   artifact_type: string; // 'csv', 'xlsx', 'image', 'video', 'audio', 'url'
@@ -30,6 +36,7 @@ export interface DisabilityArtifactsTable {
   dataset_kind: string;
   dataset_status: string;
   funding: ColumnType<string | null, string | null | undefined, string | null>;
+  disability_kind_cataloged: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface ArtifactGroupingTable {
@@ -46,6 +53,13 @@ export interface ArtifactGroupingTable {
   dataset_status: string | null;
   folder_path: string | null;
   funding: ColumnType<string | null, string | null | undefined, string | null>;
+  disability_kind_cataloged: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+// A dataset can have several cataloged disability categories.
+export interface ArtifactGroupingDisabilityCategoriesTable {
+  dataset_id: number;
+  disability_category_id: number;
 }
 
 export interface ArtifactTagsTable {
@@ -108,8 +122,10 @@ export interface ArtifactChangeLogTable {
 export interface Database {
   tags: TagsTable;
   org_acronym: OrgTable;
+  disability_categories: DisabilityCategoryTable;
   disability_artifacts: DisabilityArtifactsTable;
   artifact_grouping: ArtifactGroupingTable;
+  artifact_grouping_disability_categories: ArtifactGroupingDisabilityCategoriesTable;
   artifact_tags: ArtifactTagsTable;
   users: UsersTable;
   user_cookies: UserCookiesTable;
@@ -121,6 +137,7 @@ export interface Database {
 export type Tag = Selectable<TagsTable>;
 export type NewTag = Insertable<TagsTable>;
 export type Organization = Selectable<OrgTable>;
+export type DisabilityCategory = Selectable<DisabilityCategoryTable>;
 
 export type DisabilityArtifact = Selectable<DisabilityArtifactsTable>;
 export type NewDisabilityArtifact = Insertable<DisabilityArtifactsTable>;

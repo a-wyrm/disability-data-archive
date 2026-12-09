@@ -160,6 +160,8 @@ and persistent-login fields.
 | --- | --- | --- |
 | `users` | User accounts, reputation, and account status | Referenced by `artifacts_review`, `review_comments`, and `user_cookies` |
 | `org_acronym` | Organizations and their acronyms | `disability_artifacts.org_id` references `org_acronym.acronym` |
+| `disability_categories` | Reusable disability-category catalog | Connected to datasets through `artifact_grouping_disability_categories` |
+| `artifact_grouping_disability_categories` | Many-to-many dataset/category join table | References `artifact_grouping` and `disability_categories` |
 | `disability_artifacts` | Dataset and other submitted artifact metadata | Referenced by reviews, comments, and `artifact_tags` |
 | `artifacts_review` | Approval or denial reviews for artifacts | References `disability_artifacts` and `users` |
 | `review_comments` | Comments and threaded replies on artifacts | References `disability_artifacts`, `users`, and itself through `parent_comment_id` |
@@ -173,7 +175,9 @@ and persistent-login fields.
 | --- | --- |
 | `users` | `user_id`, `username`, `email`, `password_hash`, `reputation`, `flag_amount`, `is_locked`, `created_at` |
 | `org_acronym` | `id`, `acronym`, `org_full` |
-| `disability_artifacts` | `id`, `artifact_type`, `file_path`, `file_name`, `org_id`, `reviewed`, `dataset_date`, `added_at`, `created_at`, `updated_at`, `dataset_description`, `dataset_kind`, `dataset_status` |
+| `disability_categories` | `id`, `acronym`, `description` |
+| `artifact_grouping_disability_categories` | `dataset_id`, `disability_category_id` |
+| `disability_artifacts` | `id`, `artifact_type`, `file_path`, `file_name`, `org_id`, `reviewed`, `dataset_date`, `added_at`, `created_at`, `updated_at`, `dataset_description`, `dataset_kind`, `dataset_status`, `disability_kind_cataloged` |
 | `artifacts_review` | `review_id`, `artifact_id`, `user_id`, `review_status`, `review_ratings` |
 | `review_comments` | `comment_id`, `artifact_id`, `parent_comment_id`, `user_id`, `comment_text`, `comment_date`, `edited_at` |
 | `tags` | `id`, `name` |
@@ -189,6 +193,8 @@ erDiagram
     USERS ||--o{ USER_COOKIES : has
     ARTIFACT_GROUPING ||--o{ ORG_ACRONYM : uses
     ARTIFACT_GROUPING ||--o{ DISABILITY_ARTIFACTS: uses
+    ARTIFACT_GROUPING ||--o{ ARTIFACT_GROUPING_DISABILITY_CATEGORIES : catalogs
+    DISABILITY_CATEGORIES ||--o{ ARTIFACT_GROUPING_DISABILITY_CATEGORIES : categorizes
     DISABILITY_ARTIFACTS ||--o{ ORG_ACRONYM : uses
     DISABILITY_ARTIFACTS ||--o{ ARTIFACTS_REVIEW : receives
     DISABILITY_ARTIFACTS ||--o{ REVIEW_COMMENTS : receives
@@ -209,6 +215,15 @@ erDiagram
         int id PK
         string acronym UK
         string org_full UK
+    }
+    DISABILITY_CATEGORIES {
+        int id PK
+        string acronym UK
+        string description UK
+    }
+    ARTIFACT_GROUPING_DISABILITY_CATEGORIES {
+        int dataset_id PK, FK
+        int disability_category_id PK, FK
     }
     DISABILITY_ARTIFACTS {
         int id PK

@@ -7,9 +7,9 @@ import * as cheerio from "cheerio";
 
 import { WaybackMachineDownloader } from "./lib/downloader.js";
 
-const START_URL = "https://www.census.gov/library/working-papers/2007/acs/2007_Brault_01.html";
+const START_URL = "https://www.ssa.gov/disabilityresearch/nbs.html";
 const ARCHIVE_ROOT = "https://web.archive.org";
-const DEFAULT_OUTPUT = path.resolve("acs-data");
+const DEFAULT_OUTPUT = path.resolve("NBS-data");
 const DEFAULT_MAX_PAGES = 1000;
 const DEFAULT_MAX_DEPTH = 20;
 

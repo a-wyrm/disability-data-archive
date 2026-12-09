@@ -10,7 +10,7 @@ export function DatasetSelector(datasets: DatasetOption[], selectedDatasetId?: s
 
 	// Render each public grouping as a searchable result
 	const options = datasets.map((dataset) => `
-		<button type="button" role="option" data-dataset-id="${dataset.dataset_id}" data-dataset-name="${escapeHtml(dataset.file_name)}" data-organization-id="${escapeHtml(dataset.org_id)}" data-dataset-date="${escapeHtml(dataset.dataset_date ?? '')}" data-dataset-description="${escapeHtml(dataset.dataset_description ?? '')}" data-dataset-kind="${escapeHtml(dataset.dataset_kind ?? '')}" data-dataset-status="${escapeHtml(dataset.dataset_status ?? '')}" data-funding="${escapeHtml(dataset.funding ?? '')}" data-tags="${escapeHtml(JSON.stringify(dataset.tags))}">
+	<button type="button" role="option" data-dataset-id="${dataset.dataset_id}" data-dataset-name="${escapeHtml(dataset.file_name)}" data-organization-id="${escapeHtml(dataset.org_id)}" data-dataset-date="${escapeHtml(dataset.dataset_date ?? '')}" data-dataset-description="${escapeHtml(dataset.dataset_description ?? '')}" data-dataset-kind="${escapeHtml(dataset.dataset_kind ?? '')}" data-dataset-status="${escapeHtml(dataset.dataset_status ?? '')}" data-funding="${escapeHtml(dataset.funding ?? '')}" data-tags="${escapeHtml(JSON.stringify(dataset.tags))}" data-disability-kind-cataloged="${escapeHtml(JSON.stringify(dataset.disability_kind_cataloged))}">
 			${escapeHtml(dataset.file_name)}
 		</button>`).join('');
 
@@ -74,6 +74,7 @@ export function DatasetSelector(datasets: DatasetOption[], selectedDatasetId?: s
 								status: choice.dataset.datasetStatus,
 								funding: choice.dataset.funding,
 								tags: JSON.parse(choice.dataset.tags),
+								disabilityKindCataloged: JSON.parse(choice.dataset.disabilityKindCataloged),
 							},
 						},
 					}));

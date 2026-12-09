@@ -1,5 +1,5 @@
 import { escapeHtml } from "../utilities/escape_html.js";
-import type { ArtifactGroupingTable, DisabilityArtifact, Organization } from "../db/db.js";
+import type { DisabilityCategory, Organization } from "../db/db.js";
 import { findArtifactGroup } from "../db/db_functions.js";
 import blurb from "../../static/json/blurbs.json" with {type: "json"};
 import { DatasetSelector } from "../components/dataset_selector.js";
@@ -16,10 +16,18 @@ export type DatasetOption = {
 	dataset_status: string | null;
 	funding: string | null;
 	tags: string[];
+	disability_kind_cataloged: string[];
 };
 
 // Render submission fields with available groupings and any dataset selected from its detail page
-export function SubmitPage(organizations: Organization[], message = "", datasets: DatasetOption[] = [], selectedDatasetId?: string, artifact_grouping?: any | null) {
+export function SubmitPage(
+  organizations: Organization[],
+  message = "",
+  datasets: DatasetOption[] = [],
+  selectedDatasetId?: string,
+  artifact_grouping?: any | null,
+  disabilityCategories: DisabilityCategory[] = [],
+) {
   
   // Select the grouping organization and retain a fallback when its acronym is no longer listed
   const groupedOrganization = artifact_grouping?.org_id ?? '';
@@ -41,6 +49,11 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
   const groupedStatus = artifact_grouping?.dataset_status ?? '';
   const groupedFunding = artifact_grouping?.funding ?? '';
   const groupedTags = artifact_grouping?.tags?.map((tag: { name: string; }) => tag.name) ?? [];
+  // Default newly submitted groupings to the general catalog entry.
+  const groupedDisabilityCategories: string[] = artifact_grouping?.disability_kind_cataloged ?? ['general'];
+  const disabilityCategoryOptions = disabilityCategories.map((category) =>
+    `<option value="${escapeHtml(category.acronym)}"${groupedDisabilityCategories.includes(category.acronym) ? ' selected' : ''}>${escapeHtml(category.description)}</option>`
+  ).join('');
 
   return `
     <section class="submit-page" aria-labelledby="submit-title">
@@ -171,6 +184,20 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
           </label>
         </div>
 
+        <!-- Keep disability categories available for both file and URL submissions. -->
+        <label for="disability_kind_cataloged">Disability categories
+          <br></br>
+          <small>Select one or more categories. If none are selected, the dataset is categorized as general.</small>
+          <br></br>
+          <select id="disability_kind_cataloged" name="disability_kind_cataloged" multiple size="5">
+            ${disabilityCategoryOptions}
+            <option value="other"${groupedDisabilityCategories.includes('other') ? ' selected' : ''}>Other</option>
+          </select>
+        </label>
+        <label id="other-disability-kind-label" for="other_disability_kind" hidden>Other disability category
+          <input id="other_disability_kind" name="other_disability_kind" type="text" maxlength="50">
+        </label>
+
         <div id="url-submission-fields" hidden>
           <label for="website_url">Website URL
             <input id="website_url" name="website_url" type="url" maxlength="512" placeholder="https://example.com/data">
@@ -198,10 +225,13 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
         const otherOrganizationAcronymLabel = document.getElementById('other-org-acronym-label');
         const otherOrganizationInput = document.getElementById('other_org_full');
         const otherOrganizationAcronymInput = document.getElementById('other_org_acronym');
+        const disabilityCategorySelect = document.getElementById('disability_kind_cataloged');
+        const otherDisabilityCategoryLabel = document.getElementById('other-disability-kind-label');
+        const otherDisabilityCategoryInput = document.getElementById('other_disability_kind');
         const submissionTypeInputs = document.querySelectorAll('input[name="submission_type"]');
         const fileSubmissionFields = document.getElementById('file-submission-fields');
         const urlSubmissionFields = document.getElementById('url-submission-fields');
-        const datasetMetadataFieldIds = ['dataset_description', 'dataset_kind', 'dataset_status', 'funding', 'tags_input'];
+        const datasetMetadataFieldIds = ['dataset_description', 'dataset_kind', 'dataset_status', 'funding', 'tags_input', 'disability_kind_cataloged', 'other_disability_kind'];
         
         const selectedDatasetId = document.querySelector('input[name="target_dataset_id"]');
         const datasetGroupOrganization = document.querySelector('[data-group-organization]');
@@ -219,6 +249,8 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
             fileSubmissionFields.querySelectorAll('input, select, textarea').forEach((input) => {
               input.disabled = isUrl || (hasSelectedDataset && (input.id === 'file_name' || input.id === 'dataset_date' || input.id === 'dataset_description' || datasetMetadataFieldIds.includes(input.id)));
             });
+            disabilityCategorySelect.disabled = hasSelectedDataset;
+            otherDisabilityCategoryInput.disabled = hasSelectedDataset;
             organizationSelect.disabled = hasSelectedDataset;
             datasetGroupOrganization.disabled = !hasSelectedDataset;
             urlSubmissionFields.querySelectorAll('input').forEach((input) => {
@@ -245,6 +277,16 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
             }
         });
 
+        // Show the custom category field only when "Other" is selected.
+        const updateOtherDisabilityCategory = () => {
+            const isOther = [...disabilityCategorySelect.selectedOptions].some((option) => option.value === 'other');
+            otherDisabilityCategoryLabel.hidden = !isOther;
+            otherDisabilityCategoryInput.required = isOther;
+            if (!isOther) otherDisabilityCategoryInput.value = '';
+        };
+        disabilityCategorySelect.addEventListener('change', updateOtherDisabilityCategory);
+        updateOtherDisabilityCategory();
+
         // Lock the source and dataset name to the selected grouping while preserving their submitted values
         document.addEventListener('dataset-group-selection', (event) => {
             const organizationId = event.detail.organizationId;
@@ -257,6 +299,11 @@ export function SubmitPage(organizations: Organization[], message = "", datasets
             document.getElementById('dataset_status').value = hasSelectedDataset ? event.detail.metadata.status : '';
             document.getElementById('funding').value = hasSelectedDataset ? event.detail.metadata.funding : '';
             active.splice(0, active.length, ...(hasSelectedDataset ? event.detail.metadata.tags : []));
+            const selectedCategories = hasSelectedDataset ? event.detail.metadata.disabilityKindCataloged : ['general'];
+            [...disabilityCategorySelect.options].forEach((option) => {
+              option.selected = selectedCategories.includes(option.value);
+            });
+            updateOtherDisabilityCategory();
 
             if (hasSelectedDataset) {
               organizationSelect.value = organizationId;
