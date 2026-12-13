@@ -132,6 +132,7 @@ def sort_files(
 
     with catalog_path.open("r", encoding="utf-8-sig", newline="") as catalog_file:
         for row in csv.DictReader(catalog_file):
+
             # Step 2: Process only records whose status is downloaded
             if row.get("status", "").strip().casefold() != "downloaded":
                 continue
@@ -160,12 +161,26 @@ def sort_files(
             group_key, folder_name = lowest_subdirectory(original_url)
             archive_title = f"{archive_prefix} {folder_name.replace('_', ' ')}".strip()
             manifest_row["zip_folder"] = folder_name
+
+            # check if a source file exists
             source_file = get_source_file(snapshots_dir, timestamp, original_url)
+            source_basename = source_file.name if source_file else ""
+
+            # archived files have an archive date prefix
+            if source_file is not None:
+                archived_file = source_file.with_name(
+                    f"{source_file.stem}-archive-date-{timestamp}{source_file.suffix}"
+                )
+                if archived_file.is_file():
+                    source_file = archived_file
+
             manifest_row["source_file"] = str(source_file) if source_file else ""
+
             if source_file is None:
                 manifest_row["status"] = "invalid file path"
             elif not source_file.is_file():
                 manifest_row["status"] = "missing"
+
             else:
                 # Step 4: Add each file to the group named after its lowest subdirectory
                 source_key = str(source_file.resolve())
@@ -180,7 +195,7 @@ def sort_files(
                     file_record = {
                         "source_file": source_file,
                         "timestamp": timestamp,
-                        "basename": source_file.name,
+                        "basename": source_basename,
                         "manifest_rows": [],
                     }
                     group["files_by_source"][source_key] = file_record
@@ -245,7 +260,7 @@ def main():
         "--source-dir",
         required=True,
         type=Path,
-        help="Scraper output directory containing acs-pages.csv and snapshots/",
+        help="Scraper output directory containing .csv and snapshots/",
     )
     parser.add_argument(
         "--destination",
@@ -261,7 +276,7 @@ def main():
     parser.add_argument(
         "--catalog",
         type=Path,
-        help="Catalog CSV path (default: <source-dir>/acs-pages.csv)",
+        help="Catalog CSV path (default: <source-dir>/nbs-pages.csv)",
     )
     parser.add_argument(
         "--manifest",
@@ -274,7 +289,10 @@ def main():
     source_dir = args.source_dir.resolve()
     destination_dir = args.destination.resolve()
     archive_prefix = args.prefix.strip()
-    catalog_path = (args.catalog or source_dir / "acs-pages.csv").resolve()
+
+    # TODO: make this agnostic
+    prefix_lower = str(archive_prefix).lower()
+    catalog_path = (args.catalog or source_dir / f"{prefix_lower}-pages.csv").resolve()
     manifest_path = args.manifest.resolve() if args.manifest else None
     if not archive_prefix:
         parser.error("--prefix must not be empty")

@@ -6,7 +6,7 @@ export type HomeStats = {
 
 export function HomePage({ rescuedDatasets, volunteers }: HomeStats) {
   return `
-    <link rel="stylesheet" href="/static/css/home.css?v=${getDevRevision()}">
+    <link rel="stylesheet" href="/static/css/home.css">
     <section class="home-hero" aria-labelledby="home-title">
       <div class="home-hero-copy">
         <h1 id="home-title">Preserving vulnerable disability data.</h1>

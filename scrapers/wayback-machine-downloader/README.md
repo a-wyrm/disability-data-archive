@@ -171,6 +171,9 @@ node scraper.js --start-url https://www.census.gov/programs-surveys/acs.html --o
 The output directory contains the downloaded files and `acs-pages.csv`.
 The `--max-pages` value limits archived page points processed, while
 `--max-depth` limits how many link levels are followed from the start page.
+Requests to the Wayback Machine are paced and transient errors are retried.
+Unresolved request failures and linked files with no archived capture are recorded
+in the catalog.
 Add `--single-page` to inspect only the `--start-url` page (without following
 linked pages) and attempt every accepted file type linked from each archived
 capture. In this mode, the scraper includes duplicate-digest CDX captures and

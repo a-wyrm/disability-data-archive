@@ -125,7 +125,7 @@ export async function DatasetPage(
 			</a>`).join('');
 
 	return `
-		<link rel="stylesheet" href="/static/css/dataset_page.css?v=${getDevRevision()}">
+		<link rel="stylesheet" href="/static/css/dataset_page.css">
 		<section class="page-intro" aria-labelledby="datasets-title">
 			<div>
 				<h1>Available datasets</h1>

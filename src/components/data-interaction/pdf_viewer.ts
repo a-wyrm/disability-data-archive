@@ -6,6 +6,7 @@ type PdfDataset = {
 };
 
 export function PdfViewer(dataset: PdfDataset, stylesheetVersion?: string) {
+
 	return `
 		<section class="pdf-viewer" aria-labelledby="pdf-viewer-title">
 			<div class="pdf-viewer-heading">
@@ -14,9 +15,11 @@ export function PdfViewer(dataset: PdfDataset, stylesheetVersion?: string) {
 			</div>
 			<div class="pdf-frame-container">
 				<iframe
-					class="pdf-frame"
 					src="${escapeHtml(dataset.file_path)}"
-					title="PDF preview of ${escapeHtml(dataset.file_name)}">
+					title="PDF preview"
+					width="100%"
+					height="800"
+					style="border: 0"
 				</iframe>
 			</div>
 			<p class="pdf-fallback">

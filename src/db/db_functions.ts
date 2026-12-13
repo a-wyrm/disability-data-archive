@@ -151,6 +151,12 @@ export async function getAllArtifacts() {
     .select('artifact_grouping.dataset_date as grouping_dataset_date')
     .where('disability_artifacts.reviewed', '=', true)
     .where('artifact_grouping.reviewed', '=', true)
+    .where(({ exists, selectFrom }) => exists(
+      selectFrom('artifacts_review')
+        .select('review_id')
+        .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+        .where('artifacts_review.review_status', '=', 'approved')
+    ))
     .execute();
 }
 
@@ -365,7 +371,17 @@ export async function findArtifactGroup(datasetId: number) {
   if (!group) {
     return null;
   }
-  const artifacts = await db.selectFrom('disability_artifacts').selectAll().where('dataset_id', '=', datasetId).orderBy('id', 'asc').execute();
+  const artifacts = await db.selectFrom('disability_artifacts')
+    .selectAll()
+    .where('dataset_id', '=', datasetId)
+    .where(({ exists, selectFrom }) => exists(
+      selectFrom('artifacts_review')
+        .select('review_id')
+        .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+        .where('artifacts_review.review_status', '=', 'approved')
+    ))
+    .orderBy('id', 'asc')
+    .execute();
   
   // Group creation copies the same tags to every artifact, so one artifact represents the group
   const tags = artifacts.length === 0 ? [] : await db.selectFrom('artifact_tags')
@@ -385,6 +401,161 @@ export async function findArtifactGroup(datasetId: number) {
       ? disabilityKindCataloged
       : [group.disability_kind_cataloged ?? 'general'],
   };
+}
+
+export async function splitArtifactGroup(
+  datasetId: number,
+  userId: number,
+  metadata: {
+    artifactIds: number[];
+    file_name: string;
+    org_id: string;
+    dataset_date: string | null;
+    dataset_description: string | null;
+    funding: string | null;
+    tags: string[];
+    disability_kind_cataloged: string[];
+  },
+) {
+  return await db.transaction().execute(async (trx) => {
+    const group = await trx.selectFrom('artifact_grouping')
+      .selectAll()
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .executeTakeFirst();
+    if (!group || metadata.artifactIds.length === 0) {
+      return null;
+    }
+
+    const publishedArtifacts = await trx.selectFrom('disability_artifacts')
+      .select(['id', 'funding', 'file_name'])
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .where(({ exists, selectFrom }) => exists(
+        selectFrom('artifacts_review')
+          .select('review_id')
+          .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+          .where('artifacts_review.review_status', '=', 'approved')
+      ))
+      .execute();
+    const selectedArtifacts = publishedArtifacts.filter((artifact) => metadata.artifactIds.includes(artifact.id));
+    if (selectedArtifacts.length !== metadata.artifactIds.length
+      || selectedArtifacts.length >= publishedArtifacts.length) {
+      return null;
+    }
+
+    const categoryValues = [...new Set(metadata.disability_kind_cataloged)];
+    const categoryRows = await trx.selectFrom('disability_categories')
+      .select('id')
+      .where('acronym', 'in', categoryValues)
+      .execute();
+    if (categoryValues.length === 0 || categoryRows.length !== categoryValues.length) {
+      return null;
+    }
+
+    const hasArtifactFunding = publishedArtifacts.some((artifact) => artifact.funding !== null);
+    const selectedIds = selectedArtifacts.map((artifact) => artifact.id);
+    const newGroup = await trx.insertInto('artifact_grouping')
+      .values({
+        file_name: metadata.file_name,
+        org_id: metadata.org_id,
+        reviewed: true,
+        dataset_date: metadata.dataset_date,
+        dataset_description: metadata.dataset_description,
+        dataset_kind: group.dataset_kind,
+        dataset_status: group.dataset_status,
+        folder_path: group.folder_path,
+        funding: metadata.funding,
+        disability_kind_cataloged: categoryValues[0],
+      })
+      .returning('dataset_id')
+      .executeTakeFirstOrThrow();
+    const changedAt = new Date();
+
+    await trx.updateTable('disability_artifacts')
+      .set({
+        dataset_id: newGroup.dataset_id,
+        org_id: metadata.org_id,
+        dataset_date: metadata.dataset_date,
+        dataset_description: metadata.dataset_description,
+        disability_kind_cataloged: categoryValues[0],
+        updated_at: changedAt,
+      })
+      .where('id', 'in', selectedIds)
+      .where('dataset_id', '=', datasetId)
+      .execute();
+
+    await trx.insertInto('artifact_grouping_disability_categories')
+      .values(categoryRows.map((category) => ({
+        dataset_id: newGroup.dataset_id,
+        disability_category_id: category.id,
+      })))
+      .execute();
+
+    await trx.deleteFrom('artifact_tags')
+      .where('artifact_id', 'in', selectedIds)
+      .execute();
+    const tagIds: number[] = [];
+    for (const tagName of metadata.tags) {
+      const insertedTag = await trx.insertInto('tags')
+        .values({ name: tagName })
+        .onConflict((oc) => oc.column('name').doNothing())
+        .returning('id')
+        .executeTakeFirst();
+      const tagId = insertedTag?.id ?? (await trx.selectFrom('tags')
+        .select('id')
+        .where('name', '=', tagName)
+        .executeTakeFirstOrThrow()).id;
+      tagIds.push(tagId);
+    }
+    if (tagIds.length > 0) {
+      await trx.insertInto('artifact_tags')
+        .values(selectedIds.flatMap((artifactId) => tagIds.map((tagId) => ({ artifact_id: artifactId, tag_id: tagId }))))
+        .execute();
+    }
+
+    for (const artifact of selectedArtifacts) {
+      const changes: ArtifactChange[] = [{
+        field: 'Artifact grouping',
+        oldValue: group.file_name,
+        newValue: metadata.file_name,
+      }];
+      await trx.insertInto('artifact_change_log').values({
+        artifact_id: artifact.id,
+        user_id: userId,
+        changed_at: changedAt,
+        changes: JSON.stringify(changes),
+      }).execute();
+    }
+
+    if (hasArtifactFunding) {
+      const [sourceFunding, newFunding] = await Promise.all([
+        trx.selectFrom('disability_artifacts')
+          .select(sql<string | null>`sum(funding)::text`.as('funding'))
+          .where('dataset_id', '=', datasetId)
+          .executeTakeFirstOrThrow(),
+        trx.selectFrom('disability_artifacts')
+          .select(sql<string | null>`sum(funding)::text`.as('funding'))
+          .where('dataset_id', '=', newGroup.dataset_id)
+          .executeTakeFirstOrThrow(),
+      ]);
+      await trx.updateTable('artifact_grouping')
+        .set({ funding: sourceFunding.funding, updated_at: changedAt })
+        .where('dataset_id', '=', datasetId)
+        .execute();
+      await trx.updateTable('artifact_grouping')
+        .set({ funding: newFunding.funding })
+        .where('dataset_id', '=', newGroup.dataset_id)
+        .execute();
+    } else {
+      await trx.updateTable('artifact_grouping')
+        .set({ updated_at: changedAt })
+        .where('dataset_id', '=', datasetId)
+        .execute();
+    }
+
+    return newGroup.dataset_id;
+  });
 }
 
 export async function updateDatasetMetadata(
@@ -624,6 +795,12 @@ export async function findArtifactWithTags(artifactId: number) {
     .selectAll()
     .where('id', '=', artifactId)
     .where('reviewed', '=', true)
+    .where(({ exists, selectFrom }) => exists(
+      selectFrom('artifacts_review')
+        .select('review_id')
+        .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+        .where('artifacts_review.review_status', '=', 'approved')
+    ))
     .executeTakeFirst();
 
   if (!artifact) {
@@ -653,6 +830,12 @@ export async function searchArtifacts(query: string) {
     .distinct();
 
   request = request.where('disability_artifacts.reviewed', '=', true);
+  request = request.where(({ exists, selectFrom }) => exists(
+    selectFrom('artifacts_review')
+      .select('review_id')
+      .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+      .where('artifacts_review.review_status', '=', 'approved')
+  ));
 
 	// Each term must match at least one searchable field; terms can match different fields.
 	for (const word of words) {
@@ -845,20 +1028,26 @@ export async function reviewArtifact(
       }).execute();
     }
 
-    await trx.insertInto('artifacts_review').values({
-      artifact_id: artifactId,
-      user_id: userId,
-      review_status: status,
-      review_ratings: null,
-    }).execute();
+    const artifactGroupId = artifactBeforeReview.dataset_id;
+    if (status === 'denied') {
+      await trx.deleteFrom('disability_artifacts')
+        .where('id', '=', artifactId)
+        .execute();
+    } else {
+      await trx.insertInto('artifacts_review').values({
+        artifact_id: artifactId,
+        user_id: userId,
+        review_status: status,
+        review_ratings: null,
+      }).execute();
 
-    await trx
-      .updateTable('disability_artifacts')
-      .set({ reviewed: status === 'approved', updated_at: new Date() })
-      .where('id', '=', artifactId)
-      .execute();
-    const artifactGroup = await trx.selectFrom('disability_artifacts')
-      .select('dataset_id').where('id', '=', artifactId).executeTakeFirstOrThrow();
+      await trx
+        .updateTable('disability_artifacts')
+        .set({ reviewed: true, updated_at: new Date() })
+        .where('id', '=', artifactId)
+        .execute();
+    }
+
     if (status === 'approved' && edits) {
       await trx.updateTable('artifact_grouping')
         .set({
@@ -869,32 +1058,40 @@ export async function reviewArtifact(
           org_id: edits.org_id,
           updated_at: new Date(),
         })
-        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .where('dataset_id', '=', artifactGroupId)
         .execute();
     }
     if (shouldRecalculateFundingTotal) {
       const fundingTotal = await trx
         .selectFrom('disability_artifacts')
         .select(sql<string | null>`sum(funding)::text`.as('funding'))
-        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .where('dataset_id', '=', artifactGroupId)
         .executeTakeFirstOrThrow();
       await trx.updateTable('artifact_grouping')
         .set({ funding: fundingTotal.funding })
-        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .where('dataset_id', '=', artifactGroupId)
         .execute();
     }
 
-    // Keep an already-published grouping visible while additional artifacts are pending or denied
-    if (!groupBeforeReview.reviewed) {
-      const unapprovedArtifact = await trx
+    const remainingArtifact = await trx
+      .selectFrom('disability_artifacts')
+      .select('id')
+      .where('dataset_id', '=', artifactGroupId)
+      .executeTakeFirst();
+    if (!remainingArtifact) {
+      await trx.deleteFrom('artifact_grouping')
+        .where('dataset_id', '=', artifactGroupId)
+        .execute();
+    } else {
+      const approvedArtifact = await trx
         .selectFrom('disability_artifacts')
         .select('id')
-        .where('dataset_id', '=', artifactGroup.dataset_id)
-        .where('reviewed', '=', false)
+        .where('dataset_id', '=', artifactGroupId)
+        .where('reviewed', '=', true)
         .executeTakeFirst();
       await trx.updateTable('artifact_grouping')
-        .set({ reviewed: !unapprovedArtifact, updated_at: new Date() })
-        .where('dataset_id', '=', artifactGroup.dataset_id)
+        .set({ reviewed: Boolean(approvedArtifact), updated_at: new Date() })
+        .where('dataset_id', '=', artifactGroupId)
         .execute();
     }
 

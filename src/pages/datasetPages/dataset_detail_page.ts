@@ -1,6 +1,7 @@
 import { escapeHtml } from "../../utilities/escape_html.js";
 import type { DisabilityCategory, Organization } from "../../db/db.js";
 import { TagWrangler } from "../../components/tag_wrangler.js";
+import { SplitArtifact } from "../../components/split_artifact.js";
 
 type DatasetDetail = {
 	dataset_id: number;
@@ -28,7 +29,7 @@ function formatDate(value: Date) {
 	return value.toUTCString();
 }
 
-export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions) {
+export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions, splitOptions?: Pick<DatasetEditOptions, 'organizations' | 'disabilityCategories'>) {
 
 	//console.log(dataset.added_at);
 	//console.log(dataset.updated_at);
@@ -41,6 +42,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 	const disabilityCategories = dataset.disability_kind_cataloged.length > 0
 		? dataset.disability_kind_cataloged
 		: ['general'];
+
 	// Render the catalog as a multi-select and retain the dataset's current values for editing.
 	const disabilityCategoryOptions = editOptions?.disabilityCategories.map((category) =>
 		`<option value="${escapeHtml(category.acronym)}"${disabilityCategories.includes(category.acronym) ? ' selected' : ''}>${escapeHtml(category.description)}</option>`
@@ -54,14 +56,16 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 			</select>
 		</label>`
 		: `<div><dt>Source</dt><dd>${escapeHtml(dataset.org_id)}</dd></div>`;
+	
 	const isSingle = dataset.artifacts.length === 1;
 
+
 	const artifactRows = dataset.artifacts.map((artifact) => {
-		const isCsv = artifact.artifact_type.toLowerCase() === 'csv'
-			|| artifact.file_name.toLowerCase().endsWith('.csv');
-		const isPdf = artifact.artifact_type.toLowerCase() === 'pdf'
-			|| artifact.file_name.toLowerCase().endsWith('.pdf');
+
+		const isCsv = artifact.artifact_type.toLowerCase() === 'csv' || artifact.file_name.toLowerCase().endsWith('.csv');
+		const isPdf = artifact.artifact_type.toLowerCase() === 'pdf' || artifact.file_name.toLowerCase().endsWith('.pdf');
 		const isUrl = artifact.artifact_type.toLowerCase() === 'url';
+
 		return `<li><span>${escapeHtml(artifact.file_name)}</span>
 			<span class="artifact-actions">
 				<a class="artifact-link secondary" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/changes">Change history</a>
@@ -146,6 +150,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 						<div><dt>Added</dt><dd>${formatDate(dataset.added_at)}</dd></div>
 						<div><dt>Last updated</dt><dd>${formatDate(dataset.updated_at)}</dd></div>
 					</dl>
+					${splitOptions ? SplitArtifact(dataset, splitOptions) : ''}
 				</div>
 			</div>
 

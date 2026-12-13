@@ -37,7 +37,7 @@ export function ReviewFilePage(
 ) {
     
     // user rep must be above 50 to edit
-	const canEdit = currentUserReputation > 49;
+	const canEdit = currentUserReputation > 99;
     
     // Keep approval disabled for temporary organization data until the reviewer selects a valid organization.
 	const hasTempOrganizationWarning = message.includes('temp');
@@ -98,7 +98,7 @@ export function ReviewFilePage(
             <small>${message}</small>
         `
 	return `
-        <link rel="stylesheet" href="/static/css/user_pages.css?v=${getDevRevision()}">
+        <link rel="stylesheet" href="/static/css/user_pages.css">
         <section class="dataset-detail">
             <link rel="stylesheet" href="/static/css/user_pages.css">
             <a class="back-link" href="/userPages/review_list">Back to reviews</a>

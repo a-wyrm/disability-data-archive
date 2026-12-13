@@ -68,10 +68,10 @@ CREATE TABLE disability_categories (
 
 INSERT INTO disability_categories (acronym, description)
 VALUES
-  ('General',   'A marker for generic, non-specific disabilities'),
+  ('A marker for generic, non-specific disabilities',   'A marker for generic, non-specific disabilities'),
   ('BLV',   'Blind and vision-related disabilities'),
   ('DHH',   'D/deaf and hearing-related disabilities'),
-  ('Autism',   'Autism spectrum Disorder'),
+  ('Autism',   'Autism spectrum disorder'),
   ('Mental Health',   'Mental health-related disabilities'),
   ('IDD',  'Intellectual and developmental disabilities'),
   ('Physical',  'Physical disabilties');
@@ -212,8 +212,8 @@ ON CONFLICT DO NOTHING;
 
 UPDATE artifact_grouping
 SET disability_kind_cataloged = CASE
-  WHEN disability_kind_cataloged IS NULL OR disability_kind_cataloged = '' OR lower(disability_kind_cataloged) = 'general'
-    THEN 'general'
+  WHEN disability_kind_cataloged IS NULL OR disability_kind_cataloged = '' OR lower(disability_kind_cataloged) = 'A marker for generic, non-specific disabilities'
+    THEN 'A marker for generic, non-specific disabilities'
   ELSE disability_kind_cataloged
 END;
 
@@ -224,7 +224,7 @@ WHERE artifact.dataset_id = grouping.dataset_id
   AND artifact.disability_kind_cataloged IS NULL;
 
 ALTER TABLE artifact_grouping
-  ALTER COLUMN disability_kind_cataloged SET DEFAULT 'general';
+  ALTER COLUMN disability_kind_cataloged SET DEFAULT 'A marker for generic, non-specific disabilities';
 
 -- Store each selected catalog category as a separate relation to support multiple values
 CREATE TABLE IF NOT EXISTS artifact_grouping_disability_categories (
@@ -239,7 +239,7 @@ SELECT grouping.dataset_id, category.id
 FROM artifact_grouping AS grouping
 JOIN disability_categories AS category
   ON category.acronym = CASE
-    WHEN lower(grouping.disability_kind_cataloged) = 'general' THEN 'general'
+    WHEN lower(grouping.disability_kind_cataloged) = 'A marker for generic, non-specific disabilities' THEN 'A marker for generic, non-specific disabilities'
     ELSE grouping.disability_kind_cataloged
   END
 ON CONFLICT DO NOTHING;

@@ -4,7 +4,7 @@ import { getDevRevision } from "../app.js";
 
 export function Header(isAuthenticated: boolean) {
   return `
-        <link rel="stylesheet" href="/static/css/header_styles.css?v=${getDevRevision()}">
+        <link rel="stylesheet" href="/static/css/header_styles.css">
         <header class="container">
             <nav>
                 <ul>

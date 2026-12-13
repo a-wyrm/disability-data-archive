@@ -8,6 +8,7 @@ import { debugLog } from "./logger.js";
 import { renderProgress, normalizeBaseUrlInput, isHtmlFile, isCssResource } from "./utils.js";
 import { SnapshotIndex } from "./snapshot-index.js";
 import { AssetManager } from "./asset-manager.js";
+import { fetchWayback } from "./wayback-fetch.js";
 
 async function getRawListFromApi({ baseUrl, pageIndex, all, fromTimestamp, toTimestamp }) {
   const cdx = new URL("https://web.archive.org/cdx/search/xd");
@@ -150,7 +151,7 @@ class WaybackMachineDownloader {
       console.log(`Skipping invalid URL: ${file_url}`);
       this._processed++;
       renderProgress(this._processed, total);
-      return;
+      return false;
     }
 
     const { dirPath, filePath } = paths;
@@ -158,7 +159,7 @@ class WaybackMachineDownloader {
     if (fs.existsSync(filePath)) {
       this._processed++;
       renderProgress(this._processed, total);
-      return;
+      return true;
     }
 
     try {
@@ -166,15 +167,15 @@ class WaybackMachineDownloader {
       const snapshotUrl = `https://web.archive.org/web/${file_timestamp}id_/${file_url}`;
       let res;
       try {
-        res = await fetch(snapshotUrl, { method: "GET", redirect: "follow" });
+        res = await fetchWayback(snapshotUrl, { method: "GET", redirect: "follow" });
       } catch (e) {
-        debugLog(`Skipping ${file_url}, fetch failed: ${e}`);
-        return;
+        console.warn(`Skipping ${file_url}, fetch failed: ${e}`);
+        return false;
       }
 
       if (!res.ok || !res.body) {
-        debugLog(`Skipping ${file_url}, bad response ${res.status}`);
-        return;
+        console.warn(`Skipping ${file_url}, bad response ${res.status}`);
+        return false;
       }
 
       await new Promise((resolve, reject) => {
@@ -216,8 +217,10 @@ class WaybackMachineDownloader {
       if (this.rewrite_links && looksHtml) {
         await this.assetManager.processHtml(filePath, file_url, file_timestamp);
       }
+      return true;
     } catch (e) {
-      debugLog(`Download failed for ${file_url}: ${e}`);
+      console.warn(`Download failed for ${file_url}: ${e}`);
+      return false;
     } finally {
       this._processed++;
       renderProgress(this._processed, total);

@@ -78,6 +78,21 @@ main.container {
 	padding: .2rem .45rem;
 }
 
+.split-artifact {
+	border-top: 1px solid;
+	margin-top: 2rem;
+	padding-top: 1rem;
+}
+.split-artifact summary {
+	cursor: pointer;
+	font-weight: 700;
+}
+.split-artifact form {
+	margin-top: 1.5rem;
+}
+.split-artifact form > p {
+	margin-bottom: 1rem;
+}
 
 .submit-page {
 	border-top: 1px solid;

@@ -18,7 +18,7 @@ import { addArtifactsToDataset, createArtifactGroup, createReviewComment, create
         findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
         getAllTags, getDisabilityCategories, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
         getArtifactChangeLog, getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts,
-        resolveDisabilityCategories, updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
+        resolveDisabilityCategories, splitArtifactGroup, updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
 import { escapeHtml } from "./utilities/escape_html.js";
 import { clearSession, getSession, hashPassword, setSessionCookie, verifyPassword } from './utilities/auth.js';
 
@@ -115,7 +115,10 @@ export async function uploadFile(content: Buffer | string, extension: string){
     const blockBlobClient = containerClient.getBlockBlobClient(storedName);
     const bufferContent = typeof content === 'string' ? Buffer.from(content) : content;
 
-    await blockBlobClient.upload(bufferContent, bufferContent.length);
+    const uploadOptions = extension.toLowerCase() === '.pdf'
+      ? { blobHTTPHeaders: { blobContentType: 'application/pdf' } }
+      : {};
+    await blockBlobClient.upload(bufferContent, bufferContent.length, uploadOptions);
 
     // Return the blob URL
     const blobUrl = blockBlobClient.url;
@@ -303,7 +306,7 @@ function layout(content: string, isAuthenticated: boolean) {
           rel="stylesheet"
           href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.1.1/css/pico.min.css"
         >
-        <link rel="stylesheet" href="/static/css/styles.css?v=${getDevRevision()}">
+        <link rel="stylesheet" href="/static/css/styles.css">
     </head>
     <body>
         <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -495,8 +498,85 @@ app.get('/datasets/:id', async (c) => {
     ? await Promise.all([getOrganizations(), getAllTags(), getDisabilityCategories()])
       .then(([organizations, knownTags, disabilityCategories]) => ({ organizations, knownTags, disabilityCategories }))
     : undefined;
+  const canSplitArtifacts = Boolean(user && !user.is_locked && user.reputation > 200 && dataset.artifacts.length > 1);
+  const splitOptions = canSplitArtifacts
+    ? await Promise.all([getOrganizations(), getDisabilityCategories()])
+      .then(([organizations, disabilityCategories]) => ({ organizations, disabilityCategories }))
+    : undefined;
 
-  return c.html(layout(DatasetDetailPage(dataset, editOptions), res));
+  return c.html(layout(DatasetDetailPage(dataset, editOptions, splitOptions), res));
+});
+
+app.post('/datasets/:id/split', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const user = await getUserById(session.userId);
+  if (!user || user.is_locked || user.reputation <= 200) {
+    return c.text('You do not have enough reputation to split artifact groupings.', 403);
+  }
+
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id < 1) {
+    return c.notFound();
+  }
+
+  const dataset = await findArtifactGroup(id);
+  if (!dataset) {
+    return c.notFound();
+  }
+
+  const body = await c.req.parseBody({ all: true });
+  const artifactIdValues = (Array.isArray(body.artifact_ids) ? body.artifact_ids : [body.artifact_ids])
+    .filter((value): value is string => typeof value === 'string')
+    .map((value) => value.trim());
+  const artifactIds = artifactIdValues.map((value) => /^\d+$/.test(value) ? Number(value) : NaN);
+  const fileName = typeof body.file_name === 'string' ? body.file_name.trim() : '';
+  const requestedOrgId = typeof body.org_id === 'string' ? body.org_id.trim() : '';
+  const orgId = requestedOrgId || dataset.org_id;
+  const requestedDate = typeof body.dataset_date === 'string' ? body.dataset_date.trim() : '';
+  const datasetDate = requestedDate || dataset.dataset_date;
+  const requestedDescription = typeof body.description === 'string' ? body.description.trim() : '';
+  const description = requestedDescription || dataset.dataset_description;
+  const tagsValue = typeof body.tags === 'string' ? body.tags : '';
+  const parsedTags = [...new Set(tagsValue.split(',').map((tag) => tag.trim()).filter(Boolean))];
+  const tags = parsedTags.length > 0 ? parsedTags : dataset.tags.map((tag) => tag.name);
+  const categoryValues = (Array.isArray(body.disability_kind_cataloged) ? body.disability_kind_cataloged : [body.disability_kind_cataloged])
+    .filter((value): value is string => typeof value === 'string')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const categories = [...new Set(categoryValues.length > 0 ? categoryValues : dataset.disability_kind_cataloged)];
+  const [organizations, availableCategories] = await Promise.all([getOrganizations(), getDisabilityCategories()]);
+
+  if (!fileName || fileName.length > 512
+    || artifactIds.length === 0 || artifactIds.some((artifactId) => !Number.isInteger(artifactId) || artifactId < 1)
+    || new Set(artifactIds).size !== artifactIds.length || artifactIds.length >= dataset.artifacts.length
+    || !organizations.some((organization) => organization.acronym === orgId)
+    || (datasetDate !== null && datasetDate.length > 100)
+    || (description !== null && description.length > 12000)
+    || tagsValue.length > 2000 || tags.some((tag) => tag.length > 25) || tags.length > 80
+    || categories.length > 80 || categories.some((category) => category.length > 50)
+    || categories.some((category) => !availableCategories.some((available) => available.acronym === category))) {
+    return c.text('The artifact grouping split is invalid.', 400);
+  }
+
+  const newDatasetId = await splitArtifactGroup(id, session.userId, {
+    artifactIds,
+    file_name: fileName,
+    org_id: orgId,
+    dataset_date: datasetDate,
+    dataset_description: description,
+    funding: dataset.funding,
+    tags,
+    disability_kind_cataloged: categories,
+  });
+  if (newDatasetId === null) {
+    return c.text('The selected artifacts could not be split from this grouping.', 400);
+  }
+
+  return c.redirect(`/datasets/${newDatasetId}`);
 });
 
 app.post('/datasets/:id/metadata', async (c) => {
@@ -831,6 +911,7 @@ app.post('/userPages/review_files/:id', async (c) => {
   const id = Number(c.req.param('id'));
   const body = await c.req.parseBody();
   const decision = body.decision;
+  console.log(decision)
 
   if (!Number.isInteger(id) || id < 1 || (decision !== 'approved' && decision !== 'denied')) {
     return c.notFound();
@@ -879,8 +960,18 @@ app.post('/userPages/review_files/:id', async (c) => {
   const reviewed = await reviewArtifact(id, session.userId, decision, edits);
 
   if (decision === 'denied') {
-    if (reviewed && dataset?.file_path) {
-      await unlink(join(uploadDirectory, basename(dataset.file_path)));
+    if (reviewed && dataset?.file_path && dataset.artifact_type !== 'url') {
+      try {
+        await deleteFile(basename(dataset.file_path));
+      } catch (error) {
+        if (USE_LOCAL_STORAGE && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+          console.warn(`No standalone upload found for denied artifact ${id}; archived source was not removed.`);
+        } 
+        else {
+          throw error;
+        }
+      }
+      return c.redirect('/userPages/review_list');
     }
   }
   return c.redirect('/userPages/review_list');

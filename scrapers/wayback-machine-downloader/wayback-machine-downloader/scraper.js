@@ -6,10 +6,11 @@ import { fileURLToPath } from "url";
 import * as cheerio from "cheerio";
 
 import { WaybackMachineDownloader } from "./lib/downloader.js";
+import { fetchWayback } from "./lib/wayback-fetch.js";
 
-const START_URL = "https://www.ssa.gov/disabilityresearch/nbs.html";
+const START_URL = "https://www.ssa.gov/disabilityresearch/bbs.htm";
 const ARCHIVE_ROOT = "https://web.archive.org";
-const DEFAULT_OUTPUT = path.resolve("NBS-data");
+const DEFAULT_OUTPUT = path.resolve("ssa-bbs-data");
 const DEFAULT_MAX_PAGES = 1000;
 const DEFAULT_MAX_DEPTH = 20;
 
@@ -143,7 +144,7 @@ async function getSnapshots(originalUrl, includeDuplicateSnapshots = false) {
   if (!includeDuplicateSnapshots) params.set("collapse", "digest");
   endpoint.search = params;
 
-  const response = await fetch(endpoint);
+  const response = await fetchWayback(endpoint);
   if (!response.ok) {
     throw new Error(`CDX request failed (${response.status}) for ${originalUrl}`);
   }
@@ -162,13 +163,13 @@ async function getSnapshots(originalUrl, includeDuplicateSnapshots = false) {
 
 async function fetchSnapshot(snapshot) {
   const archiveUrl = `${ARCHIVE_ROOT}/web/${snapshot.timestamp}id_/${snapshot.original}`;
-  const response = await fetch(archiveUrl, { redirect: "follow" });
+  const response = await fetchWayback(archiveUrl, { redirect: "follow" });
   if (!response.ok) {
-    return null;
+    throw new Error(`Archive page request failed (${response.status}) for ${snapshot.original}`);
   }
   const contentType = response.headers.get("content-type") || "";
   if (!/html|text/i.test(contentType)) {
-    return null;
+    throw new Error(`Archive page returned non-HTML content (${contentType}) for ${snapshot.original}`);
   }
   return { archiveUrl, html: await response.text() };
 }
@@ -201,15 +202,15 @@ async function downloadFile(downloader, snapshot, outputDirectory) {
 
   const existed = await fs.stat(paths.filePath).then(() => true).catch(() => false);
   downloader._processed = 0;
-  await downloader._download_single(
+  const downloaded = await downloader._download_single(
     { file_url: snapshot.original, timestamp: snapshot.timestamp, file_id: fileId },
     1,
   );
-  const downloaded = await fs.stat(paths.filePath).then(() => true).catch(() => false);
-  if (downloaded && !existed) {
+  const fileExists = await fs.stat(paths.filePath).then(() => true).catch(() => false);
+  if (downloaded && fileExists && !existed) {
     console.log(`Downloaded ${snapshot.original} (${snapshot.timestamp})`);
   }
-  return downloaded;
+  return downloaded && fileExists;
 }
 
 async function main() {
@@ -218,7 +219,7 @@ async function main() {
   await fs.mkdir(options.output, { recursive: true });
 
   // change if you want another path
-  const catalogPath = path.join(options.output, "acs-pages.csv");
+  const catalogPath = path.join(options.output, "cdc-nhis-pages.csv");
   const catalog = [];
   const queue = [{
     url: startUrl,
@@ -258,7 +259,7 @@ async function main() {
 
       if (current.snapshots.length === 0) {
         catalog.push({
-          source_page: current.parent,
+          source_page: current.parent || current.url,
           source_archive_url: "",
           linked_url: current.url,
           linked_archive_url: "",
@@ -313,7 +314,7 @@ async function main() {
       }
     } catch (error) {
       catalog.push({
-        source_page: current.parent,
+        source_page: current.parent || current.url,
         source_archive_url: "",
         linked_url: current.url,
         linked_archive_url: "",
@@ -326,8 +327,36 @@ async function main() {
 
     const pendingDownloads = [...downloaded].filter((url) => !visited.has(url));
     for (const fileUrl of pendingDownloads) {
-      const fileSnapshots = await getSnapshots(fileUrl, options.singlePage).catch(() => []);
       const sourcePage = downloadParents.get(fileUrl) || "";
+      let fileSnapshots;
+      try {
+        fileSnapshots = await getSnapshots(fileUrl, options.singlePage);
+      } catch (error) {
+        catalog.push({
+          source_page: sourcePage,
+          source_archive_url: "",
+          linked_url: fileUrl,
+          linked_archive_url: "",
+          relationship: "download",
+          depth: current.depth + 1,
+          archived_at: "",
+          status: `error: ${error.message}`,
+        });
+        visited.add(fileUrl);
+        continue;
+      }
+      if (fileSnapshots.length === 0) {
+        catalog.push({
+          source_page: sourcePage,
+          source_archive_url: "",
+          linked_url: fileUrl,
+          linked_archive_url: "",
+          relationship: "download",
+          depth: current.depth + 1,
+          archived_at: "",
+          status: "no snapshot",
+        });
+      }
       for (const fileSnapshot of fileSnapshots) {
         const didDownload = await downloadFile(downloader, fileSnapshot, options.output);
         catalog.push({
