@@ -2,6 +2,7 @@ import { escapeHtml } from "../../utilities/escape_html.js";
 import type { DisabilityCategory, Organization } from "../../db/db.js";
 import { TagWrangler } from "../../components/tag_wrangler.js";
 import { SplitArtifact } from "../../components/split_artifact.js";
+import { DeleteFile } from "../../components/delete_artifact.js";
 
 type DatasetDetail = {
 	dataset_id: number;
@@ -25,11 +26,10 @@ type DatasetEditOptions = {
 };
 
 function formatDate(value: Date) {
-
 	return value.toUTCString();
 }
 
-export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions, splitOptions?: Pick<DatasetEditOptions, 'organizations' | 'disabilityCategories'>) {
+export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions, splitOptions?: Pick<DatasetEditOptions, 'organizations' | 'disabilityCategories'>, canDeleteArtifacts = false) {
 
 	//console.log(dataset.added_at);
 	//console.log(dataset.updated_at);
@@ -67,14 +67,15 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 		const isUrl = artifact.artifact_type.toLowerCase() === 'url';
 
 		return `<li><span>${escapeHtml(artifact.file_name)}</span>
-			<span class="artifact-actions">
+			<div class="artifact-actions">
 				<a class="artifact-link secondary" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/changes">Change history</a>
 				${isCsv ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View CSV</a>` : ''}
 				${isPdf ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View PDF</a>` : ''}
 				${isUrl
 					? `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" target="_blank" rel="noopener noreferrer">Visit website</a>`
 					: `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" download>Download</a>`}
-			</span></li>`;
+				${canDeleteArtifacts ? DeleteFile(dataset.dataset_id, artifact) : ''}
+			</div></li>`;
 	}).join('');
 
 	const datasetAction = isSingle

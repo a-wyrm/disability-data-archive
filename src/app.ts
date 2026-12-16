@@ -14,7 +14,7 @@ import { DefaultAzureCredential } from '@azure/identity';
 
 // components
 import { Header } from './components/header.js';
-import { addArtifactsToDataset, createArtifactGroup, createReviewComment, createUser, findArtifactGroup,
+import { addArtifactsToDataset, createArtifactGroup, createReviewComment, createUser, deletePublishedArtifact, findArtifactGroup,
         findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
         getAllTags, getDisabilityCategories, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
         getArtifactChangeLog, getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts,
@@ -147,13 +147,15 @@ export async function deleteFile(storedName: string) {
   }
 }
 
-const maxUploadBytes = 10 * 1024 * 1024;
+const maxUploadBytes = 150 * 1024 * 1024;
 const allowedExtensions = new Map([
   ['.csv', { type: 'csv', mimeTypes: ['text/csv', 'application/csv', 'application/vnd.ms-excel'] }],
   ['.txt', { type: 'text', mimeTypes: ['text/plain'] }],
   ['.md', { type: 'text', mimeTypes: ['text/markdown', 'text/plain'] }],
   ['.json', { type: 'text', mimeTypes: ['application/json'] }],
   ['.xml', { type: 'text', mimeTypes: ['application/xml', 'text/xml'] }],
+  ['.sas7bdat', {type: 'application', mimeTypes: ['application/x-sas-data'] }],
+  ['.xls', {type: 'application', mimeTypes: ['application/msexcel', 'application/vnd.ms-excel', 'application/octet-stream'] }],
 
   ['.jpg', { type: 'image', mimeTypes: ['image/jpeg'] }],
   ['.jpeg', { type: 'image', mimeTypes: ['image/jpeg'] }],
@@ -164,7 +166,7 @@ const allowedExtensions = new Map([
   ['.tif', { type: 'image', mimeTypes: ['image/tiff'] }],
   ['.tiff', { type: 'image', mimeTypes: ['image/tiff'] }],
 
-  ['.pdf', { type: 'pdf', mimeTypes: ['application/pdf'] }],
+  ['.pdf', { type: 'pdf', mimeTypes: ['application/pdf'] }]
 ]);
 
 // upload multiple files when a group of files is uploaded
@@ -503,8 +505,46 @@ app.get('/datasets/:id', async (c) => {
     ? await Promise.all([getOrganizations(), getDisabilityCategories()])
       .then(([organizations, disabilityCategories]) => ({ organizations, disabilityCategories }))
     : undefined;
+  const canDeleteArtifacts = Boolean(user && !user.is_locked && user.reputation > 300);
 
-  return c.html(layout(DatasetDetailPage(dataset, editOptions, splitOptions), res));
+  return c.html(layout(DatasetDetailPage(dataset, editOptions, splitOptions, canDeleteArtifacts), res));
+});
+
+app.post('/datasets/:datasetId/artifacts/:artifactId/delete', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const user = await getUserById(session.userId);
+  if (!user || user.is_locked || user.reputation <= 300) {
+    return c.text('You do not have enough reputation to delete artifacts.', 403);
+  }
+
+  const datasetId = Number(c.req.param('datasetId'));
+  const artifactId = Number(c.req.param('artifactId'));
+  if (!Number.isInteger(datasetId) || datasetId < 1 || !Number.isInteger(artifactId) || artifactId < 1) {
+    return c.notFound();
+  }
+
+  const deletedArtifact = await deletePublishedArtifact(datasetId, artifactId);
+  if (!deletedArtifact) {
+    return c.notFound();
+  }
+
+  if (deletedArtifact.artifact_type !== 'url') {
+    try {
+      await deleteFile(basename(deletedArtifact.file_path));
+    } catch (error) {
+      if (USE_LOCAL_STORAGE && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        console.warn(`No stored file found for deleted artifact ${artifactId}.`);
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  return c.redirect(deletedArtifact.datasetDeleted ? '/datasets' : `/datasets/${datasetId}`);
 });
 
 app.post('/datasets/:id/split', async (c) => {

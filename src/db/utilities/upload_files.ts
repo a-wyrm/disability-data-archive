@@ -25,6 +25,8 @@ const allowedTypes = new Map<string, string>([
   ['.tif', 'image'],
   ['.tiff', 'image'],
   ['.pdf', 'pdf'],
+  ['.sas7bdat', 'application'],
+  ['xls', 'application']
 ] );
 
 interface FileGrouping {
@@ -192,7 +194,7 @@ async function main(){
     const groupings = await findGroupings(baseDirectory);
 
     if (groupings.length === 0) {
-      throw new Error('No supported files (10 MB or less) were found in the folder.');
+      throw new Error('No supported files (150 MB or less) were found in the folder.');
     }
 
     const useSharedOrganization = hasArgument('same-org')

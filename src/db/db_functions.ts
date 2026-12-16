@@ -403,6 +403,66 @@ export async function findArtifactGroup(datasetId: number) {
   };
 }
 
+export async function deletePublishedArtifact(datasetId: number, artifactId: number) {
+  return await db.transaction().execute(async (trx) => {
+    const artifact = await trx.selectFrom('disability_artifacts')
+      .select(['id', 'artifact_type', 'file_path'])
+      .where('id', '=', artifactId)
+      .where('dataset_id', '=', datasetId)
+      .where('reviewed', '=', true)
+      .where(({ exists, selectFrom }) => exists(
+        selectFrom('artifacts_review')
+          .select('review_id')
+          .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+          .where('artifacts_review.review_status', '=', 'approved')
+      ))
+      .executeTakeFirst();
+    if (!artifact) {
+      return null;
+    }
+
+    await trx.deleteFrom('artifacts_review')
+      .where('artifact_id', '=', artifactId)
+      .execute();
+    await trx.deleteFrom('disability_artifacts')
+      .where('id', '=', artifactId)
+      .where('dataset_id', '=', datasetId)
+      .execute();
+
+    const remainingArtifact = await trx.selectFrom('disability_artifacts')
+      .select('id')
+      .where('dataset_id', '=', datasetId)
+      .executeTakeFirst();
+    if (!remainingArtifact) {
+      await trx.deleteFrom('artifact_grouping')
+        .where('dataset_id', '=', datasetId)
+        .execute();
+      return { ...artifact, datasetDeleted: true };
+    }
+
+    const funding = await trx.selectFrom('disability_artifacts')
+      .select(sql<string | null>`sum(funding)::text`.as('funding'))
+      .where('dataset_id', '=', datasetId)
+      .executeTakeFirstOrThrow();
+    const approvedArtifact = await trx.selectFrom('disability_artifacts')
+      .select('disability_artifacts.id')
+      .where('disability_artifacts.dataset_id', '=', datasetId)
+      .where('disability_artifacts.reviewed', '=', true)
+      .where(({ exists, selectFrom }) => exists(
+        selectFrom('artifacts_review')
+          .select('review_id')
+          .whereRef('artifacts_review.artifact_id', '=', 'disability_artifacts.id')
+          .where('artifacts_review.review_status', '=', 'approved')
+      ))
+      .executeTakeFirst();
+    await trx.updateTable('artifact_grouping')
+      .set({ funding: funding.funding, reviewed: Boolean(approvedArtifact), updated_at: new Date() })
+      .where('dataset_id', '=', datasetId)
+      .execute();
+    return { ...artifact, datasetDeleted: false };
+  });
+}
+
 export async function splitArtifactGroup(
   datasetId: number,
   userId: number,
