@@ -628,6 +628,7 @@ export async function updateDatasetMetadata(
     tags: string[];
     disability_kind_cataloged: string[];
     fundingByArtifact: Array<{ id: number; funding: string | null }>;
+    datasetDateByArtifact: Array<{ id: number; dataset_date: string | null }>;
   },
 ) {
   // Keep the grouping, its artifacts, tags, and aggregate funding in sync as one transaction
@@ -645,7 +646,7 @@ export async function updateDatasetMetadata(
     // Capture prior values before shared metadata and tags are replaced
     const artifacts = await trx
       .selectFrom('disability_artifacts')
-      .select(['id', 'funding'])
+      .select(['id', 'funding', 'dataset_date'])
       .where('dataset_id', '=', datasetId)
       .execute();
     const artifactIds = artifacts.map((artifact) => artifact.id);
@@ -715,6 +716,14 @@ export async function updateDatasetMetadata(
         .execute();
     }
 
+    for (const artifact of metadata.datasetDateByArtifact) {
+      await trx.updateTable('disability_artifacts')
+        .set({ dataset_date: artifact.dataset_date, updated_at: changedAt })
+        .where('id', '=', artifact.id)
+        .where('dataset_id', '=', datasetId)
+        .execute();
+    }
+
     const hasArtifactFunding = artifacts.some((artifact) => artifact.funding !== null)
       || metadata.fundingByArtifact.some((artifact) => artifact.funding !== null);
     // Keep a submitted dataset-level total when no per-artifact breakdown exists.
@@ -759,6 +768,7 @@ export async function updateDatasetMetadata(
 
     // Shared metadata affects every artifact, so write a separate diff for each one.
     const fundingByArtifact = new Map(metadata.fundingByArtifact.map((artifact) => [artifact.id, artifact.funding]));
+    const datasetDateByArtifact = new Map(metadata.datasetDateByArtifact.map((artifact) => [artifact.id, artifact.dataset_date]));
     for (const artifact of artifacts) {
       const changes: ArtifactChange[] = [];
       const addChange = (field: string, oldValue: string | null, newValue: string | null) => {
@@ -782,6 +792,7 @@ export async function updateDatasetMetadata(
       }
 
       addChange('Funding', artifact.funding, fundingByArtifact.get(artifact.id) ?? null);
+      addChange('Publication date', artifact.dataset_date, datasetDateByArtifact.get(artifact.id) ?? null);
       if (changes.length > 0) {
         await trx.insertInto('artifact_change_log').values({
           artifact_id: artifact.id,
@@ -934,15 +945,14 @@ export async function findPendingArtifact(artifactId: number) {
     return undefined;
   }
 
-  const { grouping_dataset_date, ...artifactFields } = artifact;
-  return { ...artifactFields, dataset_date: grouping_dataset_date };
+  return { ...artifact, grouping_dataset_date: artifact.grouping_dataset_date };
 }
 
 // Metadata accepted during approval; denied reviews do not apply these edits.
 export interface ArtifactReviewEdits {
   dataset_description: string | null;
   funding: string | null;
-  dataset_date: string;
+  dataset_date: string | null;
   dataset_kind: string;
   dataset_status: string;
   org_id: string;
@@ -1112,7 +1122,6 @@ export async function reviewArtifact(
       await trx.updateTable('artifact_grouping')
         .set({
           dataset_description: edits.dataset_description,
-          dataset_date: edits.dataset_date,
           dataset_kind: edits.dataset_kind,
           dataset_status: edits.dataset_status,
           org_id: edits.org_id,

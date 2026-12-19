@@ -1,6 +1,5 @@
 import { escapeHtml, renderCommentText } from '../../utilities/escape_html.js';
 import type { DisabilityArtifact, Organization } from '../../db/db.js';
-import { getDevRevision } from "../../app.js";
 import type { ReviewComment } from '../../db/db.js';
 import { TagWrangler } from '../../components/tag_wrangler.js';
 
@@ -25,7 +24,7 @@ function renderComment(comment: ReviewComment, currentUserId: number) {
 }
 
 export function ReviewFilePage(
-	artifact: DisabilityArtifact,
+	artifact: DisabilityArtifact & { grouping_dataset_date: string | null },
 	datasetFunding: string | null,
 	comments: ReviewComment[],
 	currentUserId: number,
@@ -42,14 +41,7 @@ export function ReviewFilePage(
     // Keep approval disabled for temporary organization data until the reviewer selects a valid organization.
 	const hasTempOrganizationWarning = message.includes('temp');
 
-    var dataset_date;
-    console.log(artifact);
-    if (artifact.dataset_date === null) {
-        dataset_date = "Unknown";
-    }
-    else{
-        dataset_date = artifact.dataset_date.toString()
-    }
+	const effectiveDatasetDate = artifact.dataset_date || artifact.grouping_dataset_date;
 
 	const organizationOptions = organizations.map((organization) =>
 		`<option value="${escapeHtml(organization.acronym)}" data-org-full="${escapeHtml(organization.org_full)}" ${organization.acronym === artifact.org_id ? 'selected' : ''}>${escapeHtml(organization.org_full)} (${escapeHtml(organization.acronym)})</option>`
@@ -69,12 +61,10 @@ export function ReviewFilePage(
             <p>Original tags: ${escapeHtml(tags.length ? tags.join(', ') : 'None')}</p>
             ${TagWrangler(tags, knownTags)}
 
-            <p> When the original dataset was published: ${escapeHtml(dataset_date)} </p>
-            <label for="dataset_date">Dataset date
-                <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD" value="${escapeHtml(artifact.dataset_date ?? '')}" required>
+            <p>Effective dataset date (uses the grouping date when no artifact-specific date is entered): ${escapeHtml(effectiveDatasetDate ?? 'Unknown')}</p>
+            <label for="dataset_date">Date for this artifact <small>(optional)</small>
+                <input id="dataset_date" name="dataset_date" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD" value="${escapeHtml(artifact.dataset_date ?? '')}">
             </label>
-
-            <p>Submitted at: ${escapeHtml(originalCreatedAt)}</p>
 
             <p>Original dataset kind: ${escapeHtml(artifact.dataset_kind || 'None')}</p>
             <label for="dataset_kind">Dataset kind
@@ -86,7 +76,7 @@ export function ReviewFilePage(
             <p>Original dataset status: ${escapeHtml(artifact.dataset_status || 'None')}</p>
             <label for="dataset_status">Dataset status
                 <select id="dataset_status" name="dataset_status" required>
-                    ${['available', 'study', 'removed', 'unknown'].map((status) => `<option value="${status}" ${artifact.dataset_status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}
+                    ${['available', 'study', 'partial', 'removed', 'unknown'].map((status) => `<option value="${status}" ${artifact.dataset_status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}
                 </select>
             </label>
             <p>Original organization: ${escapeHtml(artifact.org_id)}</p>
@@ -103,7 +93,7 @@ export function ReviewFilePage(
             <link rel="stylesheet" href="/static/css/user_pages.css">
             <a class="back-link" href="/userPages/review_list">Back to reviews</a>
             <h2 style="padding-top: 10px;">${escapeHtml(artifact.file_name)}</h2>
-            <p>${escapeHtml(artifact.artifact_type)} - ${escapeHtml(artifact.dataset_date ?? 'Date unknown')}</p>
+            <p>${escapeHtml(artifact.artifact_type)} - ${escapeHtml(effectiveDatasetDate ?? 'Date unknown')}</p>
             ${message}
             <div class="artifact-actions">
                 <a class="artifact-link" href="${escapeHtml(artifact.file_path)}">Open submitted artifact</a>

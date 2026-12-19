@@ -152,6 +152,7 @@ export function SubmitPage(
             <select id="dataset_status" name="dataset_status">
               <option value="">Select status</option>
               <option value="available"${groupedStatus === 'available' ? ' selected' : ''}>Available</option>
+              <option value="partial"${groupedStatus === 'partial' ? ' selected' : ''}>Partial</option>
               <option value="study"${groupedStatus === 'study' ? ' selected' : ''}>Study</option>
               <option value="removed"${groupedStatus === 'removed' ? ' selected' : ''}>Removed</option>
               <option value="unknown"${groupedStatus === 'unknown' ? ' selected' : ''}>Unknown</option>

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 
-import argparse, csv, os
-import re
-import zipfile
+import argparse, csv, os, re, zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 

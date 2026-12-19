@@ -1,4 +1,3 @@
-import { getDevRevision } from "../app.js";
 export type HomeStats = {
   rescuedDatasets: number;
   volunteers: number;

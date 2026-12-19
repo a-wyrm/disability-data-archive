@@ -8,9 +8,9 @@ import * as cheerio from "cheerio";
 import { WaybackMachineDownloader } from "./lib/downloader.js";
 import { fetchWayback } from "./lib/wayback-fetch.js";
 
-const START_URL = "https://www.ssa.gov/disabilityresearch/bbs.htm";
+const START_URL = "https://www.cdc.gov/nchs/nhis/documentation/2026-nhis.html";
 const ARCHIVE_ROOT = "https://web.archive.org";
-const DEFAULT_OUTPUT = path.resolve("ssa-bbs-data");
+const DEFAULT_OUTPUT = path.resolve("nhis-2026-data");
 const DEFAULT_MAX_PAGES = 1000;
 const DEFAULT_MAX_DEPTH = 20;
 

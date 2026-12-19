@@ -3,7 +3,6 @@ import type { Organization } from "../db/db.js";
 import { findArtifactGroup } from "../db/db_functions.js";
 import { FilterBySubject } from "../components/filter_by_subject.js";
 import { escapeHtml } from "../utilities/escape_html.js";
-import { getDevRevision } from "../app.js";
 
 // filter for search
 export type DatasetFilters = {
