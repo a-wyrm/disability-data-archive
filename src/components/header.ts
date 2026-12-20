@@ -33,9 +33,11 @@ export function Header(isAuthenticated: boolean) {
                         <details class="dropdown">
                             <summary style="color: var(--pico-primary);">Account</summary>
                             <fieldset class="dropdown-content">
-                                <div class="account-controls"> 
+                                <div class="account-controls">
                                     <a href="${isAuthenticated ? '/userPages/review_list' : '/login'}" role="menuitem">${isAuthenticated ? 'Reviews' : 'Log in'}</a>
                                 </div>
+                                ${isAuthenticated ? '<div class="account-controls"><a href="/suggestions" role="menuitem">Suggestions</a></div>' : ''}
+                                ${isAuthenticated ? '<div class="account-controls"><a href="/account" role="menuitem">My account</a></div>' : ''}
                                 <div class="account-controls">
                                     ${isAuthenticated ? '<a href="/logout" role="menuitem">Log out</a>' : '<a href="/signup" role="menuitem">Sign up</a>'}
                                 </div>

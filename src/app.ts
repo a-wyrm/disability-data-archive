@@ -14,13 +14,14 @@ import { DefaultAzureCredential } from '@azure/identity';
 
 // components
 import { Header } from './components/header.js';
-import { addArtifactsToDataset, createArtifactGroup, createReviewComment, createUser, findArtifactGroup,
-        findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts, 
-        getAllTags, getDisabilityCategories, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPublishedDatasetOptions,
-        getArtifactChangeLog, getReviewComments, getUserById, resolveOrganization, reviewArtifact, searchArtifacts,
-        resolveDisabilityCategories, splitArtifactGroup, updateDatasetMetadata, updateReviewComment } from './db/db_functions.js';
+import { addArtifactsToDataset, createArtifactGroup, createDatasetSuggestion, createReviewComment, createUser, findArtifactGroup,
+        findArtifactWithTags, findPendingArtifact, findUserByLogin, getAllArtifacts,
+        getAllTags, getDatasetSuggestions, getDisabilityCategories, getHomeStats, getOrganizations, getPendingArtifactTags, getPendingArtifacts, getPendingSuggestions, getPublishedDatasetOptions,
+        getArtifactChangeLog, getReviewComments, getUserById, getUserPasswordHash, getUserSuggestions, resolveOrganization, reviewArtifact, reviewDatasetSuggestion, searchArtifacts,
+        resolveDisabilityCategories, splitArtifactGroup, toggleCommentLike, updateDatasetMetadata, updateReviewComment, updateUserPassword, updateUserProfile } from './db/db_functions.js';
 import { escapeHtml } from "./utilities/escape_html.js";
 import { clearSession, getSession, hashPassword, setSessionCookie, verifyPassword } from './utilities/auth.js';
+import { canContribute, canEditDatasetMetadata, canMakeAdminChanges, canSplitArtifacts, isSuggestionType } from './utilities/reputation.js';
 
 // pages
 import { DatasetPage, type DatasetFilters } from './pages/dataset_page.js';
@@ -35,6 +36,8 @@ import { CreateAccountPage, accountError } from './pages/userPages/create_accoun
 import { LoginPage, loginError } from './pages/userPages/login.js';
 import { ReviewListPage } from './pages/userPages/review_list.js';
 import { ReviewFilePage } from './pages/userPages/review_files.js';
+import { ManageAccountPage } from './pages/userPages/manage_account.js';
+import { SuggestionsPage } from './pages/userPages/suggestions.js';
 import { HomePage } from './pages/home.js';
 import { FederalOfficesPage, FEDERAL_OFFICES } from './pages/federal_offices.js';
 import { NonFederalOfficesPage } from './pages/nonfederal_offices.js';
@@ -493,18 +496,23 @@ app.get('/datasets/:id', async (c) => {
   const session = await getSession(c);
   const res = checkAuth(session?.token);
   const user = session ? await getUserById(session.userId) : undefined;
-  const canEditMetadata = Boolean(user && user.reputation >= 50);
+  const canEditMetadata = canEditDatasetMetadata(user);
   const editOptions = canEditMetadata
     ? await Promise.all([getOrganizations(), getAllTags(), getDisabilityCategories()])
       .then(([organizations, knownTags, disabilityCategories]) => ({ organizations, knownTags, disabilityCategories }))
     : undefined;
-  const canSplitArtifacts = Boolean(user && !user.is_locked && user.reputation > 200 && dataset.artifacts.length > 1);
-  const splitOptions = canSplitArtifacts
+  const userCanSplitArtifacts = canSplitArtifacts(user) && dataset.artifacts.length > 1;
+  const splitOptions = userCanSplitArtifacts
     ? await Promise.all([getOrganizations(), getDisabilityCategories()])
       .then(([organizations, disabilityCategories]) => ({ organizations, disabilityCategories }))
     : undefined;
+  const suggestions = await getDatasetSuggestions(id);
 
-  return c.html(layout(DatasetDetailPage(dataset, editOptions, splitOptions), res));
+  return c.html(layout(DatasetDetailPage(dataset, editOptions, splitOptions, {
+    suggestions,
+    canSuggest: canContribute(user),
+    isLoggedIn: Boolean(session),
+  }), res));
 });
 
 app.post('/datasets/:id/split', async (c) => {
@@ -514,7 +522,7 @@ app.post('/datasets/:id/split', async (c) => {
   }
 
   const user = await getUserById(session.userId);
-  if (!user || user.is_locked || user.reputation <= 200) {
+  if (!canSplitArtifacts(user)) {
     return c.text('You do not have enough reputation to split artifact groupings.', 403);
   }
 
@@ -586,7 +594,7 @@ app.post('/datasets/:id/metadata', async (c) => {
   }
 
   const user = await getUserById(session.userId);
-  if (!user || user.is_locked || user.reputation < 50) {
+  if (!canEditDatasetMetadata(user)) {
     return c.text('You do not have enough reputation to edit dataset descriptions.', 403);
   }
 
@@ -839,13 +847,15 @@ app.get('/userPages/review_files/:id', async (c) => {
   const returnHTML =  c.html(layout(ReviewFilePage(
     artifact,
     artifact.dataset_funding,
-    await getReviewComments(id),
+    await getReviewComments(id, session.userId),
     session.userId,
     user?.reputation ?? 0,
     organizations,
     tags.map((tag) => tag.name),
     knownTags,
-    message
+    message,
+    user?.flag_amount ?? 0,
+    user?.is_locked ?? false
   ), true))
 
   return returnHTML;
@@ -903,6 +913,157 @@ app.post('/userPages/review_files/comments/:commentId/edit', async (c) => {
   return c.redirect(c.req.header('Referer') ?? '/userPages/review_list');
 });
 
+// Liking a comment awards its author reputation; liking again removes the like.
+app.post('/userPages/review_files/comments/:commentId/like', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const commentId = Number(c.req.param('commentId'));
+  if (!Number.isInteger(commentId) || commentId < 1) {
+    return c.notFound();
+  }
+
+  const result = await toggleCommentLike(commentId, session.userId);
+  if (!result) {
+    return c.notFound();
+  }
+  return c.redirect(c.req.header('Referer') ?? '/userPages/review_list');
+});
+
+// Any signed-in, unlocked user may suggest changes to a published dataset.
+app.post('/datasets/:id/suggestions', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const id = Number(c.req.param('id'));
+  const body = await c.req.parseBody();
+  const suggestionType = body.suggestion_type;
+  const suggestionText = typeof body.suggestion_text === 'string' ? body.suggestion_text.trim() : '';
+
+  if (!Number.isInteger(id) || id < 1 || !isSuggestionType(suggestionType) || !suggestionText || suggestionText.length > 2000) {
+    return c.text('The suggestion is invalid.', 400);
+  }
+
+  const user = await getUserById(session.userId);
+  if (!canContribute(user)) {
+    return c.text('You do not have permission to submit suggestions.', 403);
+  }
+
+  const created = await createDatasetSuggestion(id, session.userId, suggestionType, suggestionText);
+  if (!created) {
+    return c.notFound();
+  }
+  return c.redirect(`/datasets/${id}#suggestions`);
+});
+
+app.get('/suggestions', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const user = await getUserById(session.userId);
+  const [pending, own] = await Promise.all([
+    getPendingSuggestions(),
+    getUserSuggestions(session.userId),
+  ]);
+  return c.html(layout(SuggestionsPage(pending, own, canMakeAdminChanges(user)), true));
+});
+
+app.post('/suggestions/:suggestionId/review', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const suggestionId = Number(c.req.param('suggestionId'));
+  const body = await c.req.parseBody();
+  const decision = body.decision;
+  if (!Number.isInteger(suggestionId) || suggestionId < 1 || (decision !== 'accepted' && decision !== 'rejected')) {
+    return c.notFound();
+  }
+
+  const user = await getUserById(session.userId);
+  if (!canMakeAdminChanges(user)) {
+    return c.text('You do not have enough reputation to review suggestions.', 403);
+  }
+
+  const reviewed = await reviewDatasetSuggestion(suggestionId, session.userId, decision);
+  if (!reviewed) {
+    return c.text('That suggestion was not found, was already reviewed, or is your own suggestion.', 404);
+  }
+  return c.redirect('/suggestions');
+});
+
+app.get('/account', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const user = await getUserById(session.userId);
+  if (!user) {
+    return c.redirect('/login');
+  }
+  return c.html(layout(ManageAccountPage(user), true));
+});
+
+app.post('/account/profile', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const body = await c.req.parseBody();
+  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const currentUser = await getUserById(session.userId);
+  if (!currentUser) {
+    return c.redirect('/login');
+  }
+
+  if (!/^[a-zA-Z0-9_]{3,100}$/.test(username) || !/^\S+@\S+\.\S+$/.test(email)) {
+    return c.html(layout(ManageAccountPage(currentUser, 'Use a valid username and email.'), true), 400);
+  }
+
+  try {
+    await updateUserProfile(session.userId, username, email);
+  } catch {
+    return c.html(layout(ManageAccountPage(currentUser, 'That username or email is already in use.'), true), 409);
+  }
+  return c.redirect('/account');
+});
+
+app.post('/account/password', async (c) => {
+  const session = await getSession(c);
+  if (!session) {
+    return c.redirect('/login');
+  }
+
+  const body = await c.req.parseBody();
+  const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+  const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
+  const currentUser = await getUserById(session.userId);
+  const storedHash = await getUserPasswordHash(session.userId);
+  if (!currentUser) {
+    return c.redirect('/login');
+  }
+
+  if (!storedHash || !(await verifyPassword(currentPassword, storedHash))) {
+    return c.html(layout(ManageAccountPage(currentUser, 'Your current password is not correct.'), true), 401);
+  }
+  if (newPassword.length < 12) {
+    return c.html(layout(ManageAccountPage(currentUser, 'Use a new password of at least 12 characters.'), true), 400);
+  }
+
+  await updateUserPassword(session.userId, await hashPassword(newPassword));
+  return c.redirect('/account');
+});
+
 app.post('/userPages/review_files/:id', async (c) => {
   const session = await getSession(c);
   if (!session){
@@ -917,9 +1078,9 @@ app.post('/userPages/review_files/:id', async (c) => {
     return c.notFound();
   }
 
-  // users need at least 50 rep to click the approve or deny button
+  // Reviewing is an admin-level change: at least 50 rep, no flags, not locked.
   const user = await getUserById(session.userId);
-  if (!user || user.is_locked || user.reputation <= 49) {
+  if (!canMakeAdminChanges(user)) {
     return c.text('You do not have enough reputation to review datasets.', 403);
   }
 

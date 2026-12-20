@@ -2,6 +2,24 @@ import { escapeHtml } from "../../utilities/escape_html.js";
 import type { DisabilityCategory, Organization } from "../../db/db.js";
 import { TagWrangler } from "../../components/tag_wrangler.js";
 import { SplitArtifact } from "../../components/split_artifact.js";
+import { userTierLabel } from "../../utilities/reputation.js";
+
+export interface DatasetSuggestionView {
+	suggestion_id: number;
+	suggestion_type: string;
+	suggestion_text: string;
+	status: string;
+	created_at: Date;
+	username: string;
+	reputation: number;
+	flag_amount: number;
+}
+
+export interface SuggestionPanel {
+	suggestions: DatasetSuggestionView[];
+	canSuggest: boolean;
+	isLoggedIn: boolean;
+}
 
 type DatasetDetail = {
 	dataset_id: number;
@@ -29,7 +47,7 @@ function formatDate(value: Date) {
 	return value.toUTCString();
 }
 
-export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions, splitOptions?: Pick<DatasetEditOptions, 'organizations' | 'disabilityCategories'>) {
+export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetEditOptions, splitOptions?: Pick<DatasetEditOptions, 'organizations' | 'disabilityCategories'>, suggestionPanel?: SuggestionPanel) {
 
 	//console.log(dataset.added_at);
 	//console.log(dataset.updated_at);
@@ -81,6 +99,40 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 		? artifactRows
 		: `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/download">Download all as ZIP</a>
 			<ul class="artifact-list">${artifactRows}</ul>`;
+
+	const suggestionRows = suggestionPanel?.suggestions.length
+		? suggestionPanel.suggestions.map((suggestion) => `
+			<article class="suggestion-row">
+				<p><strong>${escapeHtml(suggestion.suggestion_type)}</strong> &middot; ${escapeHtml(suggestion.status)} &middot; ${escapeHtml(suggestion.username)} <span class="user-label">${escapeHtml(userTierLabel(suggestion))}</span> &middot; ${suggestion.created_at.toLocaleString()}</p>
+				<p>${escapeHtml(suggestion.suggestion_text)}</p>
+			</article>`).join('')
+		: '<p>No suggestions yet.</p>';
+	const suggestionForm = !suggestionPanel?.isLoggedIn
+		? '<p><a href="/login">Log in</a> to suggest a change to this dataset.</p>'
+		: suggestionPanel.canSuggest
+			? `<form method="post" action="/datasets/${dataset.dataset_id}/suggestions">
+				<label for="suggestion-type">Suggestion type
+					<select id="suggestion-type" name="suggestion_type" required>
+						<option value="category">Disability category</option>
+						<option value="tag">Tag</option>
+						<option value="description">Description</option>
+						<option value="general">General</option>
+					</select>
+				</label>
+				<label for="suggestion-text">Your suggestion
+					<textarea id="suggestion-text" name="suggestion_text" required maxlength="2000" placeholder="Name the category or tag you propose, or explain the change"></textarea>
+				</label>
+				<button type="submit">Submit suggestion</button>
+			</form>`
+			: '<p>Your account cannot submit suggestions right now.</p>';
+	const suggestionsSection = suggestionPanel
+		? `<section class="suggestion-panel" id="suggestions" aria-labelledby="suggestions-heading">
+			<h2 id="suggestions-heading">Suggest a change</h2>
+			<p>Suggestions from any signed-in user help classify and describe existing datasets. A reviewer who accepts your suggestion earns you reputation.</p>
+			${suggestionRows}
+			${suggestionForm}
+		</section>`
+		: '';
 
 	// Link public dataset records to the submission page with this grouping preselected
 	return `
@@ -156,6 +208,7 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 
 			<div class="artifact-actions">${datasetAction}</div>
 			${`<p><a class="artifact-link" href="/submit?dataset_id=${dataset.dataset_id}">Want to add to this artifact?</a></p>`}
+			${suggestionsSection}
 		</section>
 	`;
 }

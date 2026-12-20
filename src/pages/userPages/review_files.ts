@@ -3,19 +3,29 @@ import type { DisabilityArtifact, Organization } from '../../db/db.js';
 import { getDevRevision } from "../../app.js";
 import type { ReviewComment } from '../../db/db.js';
 import { TagWrangler } from '../../components/tag_wrangler.js';
+import { canMakeAdminChanges, tierForReputation, userTierLabel } from '../../utilities/reputation.js';
 
 
 
 function renderComment(comment: ReviewComment, currentUserId: number) {
+	const isOwn = comment.user_id === currentUserId;
+	const likeControl = isOwn
+		? `<span class="comment-like-count" aria-label="${comment.like_count} likes">Likes (${comment.like_count})</span>`
+		: `<form method="post" action="/userPages/review_files/comments/${comment.comment_id}/like" class="comment-like-form">
+                <button type="submit" aria-pressed="${comment.liked_by_user}">${comment.liked_by_user ? 'Unlike' : 'Like'} (${comment.like_count})</button>
+            </form>`;
 	return `
         <article class="review-comment">
-            <header><strong>${escapeHtml(comment.username)}</strong>
+            <header><strong>${escapeHtml(comment.username)}</strong> <span class="user-label">${escapeHtml(userTierLabel(comment))}</span>
+                ${comment.flag_amount > 0 ? '<span class="user-label-flagged">Flagged</span>' : ''}
                 <time datetime="${comment.comment_date.toISOString()}">${comment.comment_date.toLocaleString()}</time>
                 ${comment.edited_at ? '<span>(edited)</span>' : ''}
             </header>
             <p>${renderCommentText(comment.comment_text)}</p>
             <div class="comment-actions">
-                ${comment.user_id === currentUserId ? `<button type="button" class="comment-edit" data-comment-id="${comment.comment_id}">Edit</button>` : ''}
+                ${likeControl}
+                <button type="button" class="comment-reply" data-comment-id="${comment.comment_id}">Reply</button>
+                ${isOwn ? `<button type="button" class="comment-edit" data-comment-id="${comment.comment_id}">Edit</button>` : ''}
             </div>
             <form class="comment-edit-form" id="edit-comment-${comment.comment_id}" method="post" action="/userPages/review_files/comments/${comment.comment_id}/edit" hidden>
                 <textarea name="comment" required maxlength="5000">${escapeHtml(comment.comment_text)}</textarea>
@@ -34,10 +44,16 @@ export function ReviewFilePage(
 	tags: string[],
 	knownTags: string[],
 	message: string,
+	currentUserFlagAmount: number = 0,
+	currentUserIsLocked: boolean = false,
 ) {
-    
-    // user rep must be above 50 to edit
-	const canEdit = currentUserReputation > 99;
+
+    // Reviewing is an admin-level change: at least 50 reputation, no flags, not locked.
+	const canEdit = canMakeAdminChanges({
+		reputation: currentUserReputation,
+		flag_amount: currentUserFlagAmount,
+		is_locked: currentUserIsLocked,
+	});
     
     // Keep approval disabled for temporary organization data until the reviewer selects a valid organization.
 	const hasTempOrganizationWarning = message.includes('temp');
@@ -110,6 +126,7 @@ export function ReviewFilePage(
             </div>
             <section class="review-comments" aria-labelledby="comments-heading">
                 <h3 id="comments-heading">Review comments</h3>
+                <p>Your label: <span class="user-label">${escapeHtml(tierForReputation(currentUserReputation).label)}</span> (${currentUserReputation} reputation). Comments other users like earn their authors reputation.</p>
                 ${comments.length ? comments.map((comment) => renderComment(comment, currentUserId)).join('') : '<p>No comments yet.</p>'}
                 <form method="post" action="/userPages/review_files/${artifact.id}/comments">
                     <label for="comment">Add a comment</label>
