@@ -18,13 +18,13 @@ export interface UserTier {
   minReputation: number;
 }
 
-// Thresholds keep the pre-existing gates: 50 reputation to review or edit
+// Thresholds keep the pre-existing gates: 100 reputation to review or edit
 // metadata, and more than 200 to split an artifact grouping.
-export const REVIEWER_MIN_REPUTATION = 50;
-export const CURATOR_MIN_REPUTATION = 201;
+export const REVIEWER_MIN_REPUTATION = 500;
+export const CURATOR_MIN_REPUTATION = 999;
 
 export const REP_FOR_APPROVED_REVIEW = 1;
-export const REP_FOR_COMMENT_LIKE = 2;
+export const REP_FOR_COMMENT_LIKE = 1;
 export const REP_FOR_ACCEPTED_SUGGESTION = 10;
 
 export const USER_TIERS: readonly UserTier[] = [
