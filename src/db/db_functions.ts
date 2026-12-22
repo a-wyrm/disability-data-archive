@@ -1,4 +1,5 @@
-import { db, NewDisabilityArtifact, type ArtifactChange } from "./db.js";
+import { db, NewDisabilityArtifact, type ArtifactChange, type SuggestionTypeValue } from "./db.js";
+import { REP_FOR_ACCEPTED_SUGGESTION, REP_FOR_APPROVED_REVIEW, REP_FOR_COMMENT_LIKE } from "../utilities/reputation.js";
 import { sql } from "kysely";
 
 export async function getOrganizations() {
@@ -962,9 +963,37 @@ export interface ArtifactReviewEdits {
 export async function getUserById(userId: number) {
   return await db
     .selectFrom('users')
-    .select(['user_id', 'reputation', 'is_locked'])
+    .select(['user_id', 'username', 'email', 'reputation', 'flag_amount', 'is_locked', 'created_at'])
     .where('user_id', '=', userId)
     .executeTakeFirst();
+}
+
+export async function getUserPasswordHash(userId: number) {
+  const user = await db
+    .selectFrom('users')
+    .select('password_hash')
+    .where('user_id', '=', userId)
+    .executeTakeFirst();
+  return user?.password_hash ?? null;
+}
+
+export async function updateUserProfile(userId: number, username: string, email: string) {
+  return await db
+    .updateTable('users')
+    .set({ username, email })
+    .where('user_id', '=', userId)
+    .returning(['user_id', 'username', 'email'])
+    .executeTakeFirst();
+}
+
+export async function updateUserPassword(userId: number, passwordHash: string) {
+  const updated = await db
+    .updateTable('users')
+    .set({ password_hash: passwordHash })
+    .where('user_id', '=', userId)
+    .returning(['user_id'])
+    .executeTakeFirst();
+  return Boolean(updated);
 }
 
 export async function getPendingArtifactTags(artifactId: number) {
@@ -1167,7 +1196,7 @@ export async function reviewArtifact(
     if (status === 'approved') {
       await trx
         .updateTable('users')
-        .set(({ eb }) => ({ reputation: eb('reputation', '+', 1) }))
+        .set(({ eb }) => ({ reputation: eb('reputation', '+', REP_FOR_APPROVED_REVIEW) }))
         .where('user_id', '=', userId)
         .execute();
     }
@@ -1176,8 +1205,8 @@ export async function reviewArtifact(
   });
 }
 
-export async function getReviewComments(artifactId: number) {
-  return await db
+export async function getReviewComments(artifactId: number, viewerUserId?: number) {
+  const comments = await db
     .selectFrom('review_comments')
     .innerJoin('users', 'users.user_id', 'review_comments.user_id')
     .select([
@@ -1189,10 +1218,296 @@ export async function getReviewComments(artifactId: number) {
       'review_comments.comment_date',
       'review_comments.edited_at',
       'users.username',
+      'users.reputation',
+      'users.flag_amount',
     ])
     .where('review_comments.artifact_id', '=', artifactId)
     .orderBy('review_comments.comment_date', 'asc')
     .execute();
+
+  if (comments.length === 0) {
+    return comments.map((comment) => ({ ...comment, like_count: 0, liked_by_user: false }));
+  }
+
+  const likes = await db
+    .selectFrom('comment_likes')
+    .select(['comment_id', 'user_id'])
+    .where('comment_id', 'in', comments.map((comment) => comment.comment_id))
+    .execute();
+  const likeCounts = new Map<number, number>();
+  for (const like of likes) {
+    likeCounts.set(like.comment_id, (likeCounts.get(like.comment_id) ?? 0) + 1);
+  }
+
+  return comments.map((comment) => ({
+    ...comment,
+    like_count: likeCounts.get(comment.comment_id) ?? 0,
+    liked_by_user: viewerUserId !== undefined
+      && likes.some((like) => like.comment_id === comment.comment_id && like.user_id === viewerUserId),
+  }));
+}
+
+// Toggle a like on a comment. Liking awards the comment author reputation and
+// unliking takes it back, so a like can only ever count once per user. Users
+// cannot like their own comments.
+export async function toggleCommentLike(commentId: number, userId: number) {
+  return await db.transaction().execute(async (trx) => {
+    const comment = await trx
+      .selectFrom('review_comments')
+      .select(['comment_id', 'user_id'])
+      .where('comment_id', '=', commentId)
+      .executeTakeFirst();
+    if (!comment) {
+      return null;
+    }
+
+    const likeCount = async () => {
+      const row = await trx
+        .selectFrom('comment_likes')
+        .select(sql<number>`count(*)`.as('count'))
+        .where('comment_id', '=', commentId)
+        .executeTakeFirstOrThrow();
+      return Number(row.count);
+    };
+
+    if (comment.user_id === userId) {
+      return { liked: false, likeCount: await likeCount() };
+    }
+
+    const existing = await trx
+      .selectFrom('comment_likes')
+      .select(['comment_id', 'user_id'])
+      .where('comment_id', '=', commentId)
+      .where('user_id', '=', userId)
+      .executeTakeFirst();
+
+    const author = await trx
+      .selectFrom('users')
+      .select('reputation')
+      .where('user_id', '=', comment.user_id)
+      .executeTakeFirstOrThrow();
+
+    if (existing) {
+      await trx
+        .deleteFrom('comment_likes')
+        .where('comment_id', '=', commentId)
+        .where('user_id', '=', userId)
+        .execute();
+      await trx
+        .updateTable('users')
+        .set({ reputation: Math.max(0, author.reputation - REP_FOR_COMMENT_LIKE) })
+        .where('user_id', '=', comment.user_id)
+        .execute();
+      return { liked: false, likeCount: await likeCount() };
+    }
+
+    await trx
+      .insertInto('comment_likes')
+      .values({ comment_id: commentId, user_id: userId })
+      .execute();
+    await trx
+      .updateTable('users')
+      .set({ reputation: author.reputation + REP_FOR_COMMENT_LIKE })
+      .where('user_id', '=', comment.user_id)
+      .execute();
+    return { liked: true, likeCount: await likeCount() };
+  });
+}
+
+export async function createDatasetSuggestion(
+  datasetId: number,
+  userId: number,
+  suggestionType: SuggestionTypeValue,
+  suggestionText: string,
+) {
+  const dataset = await db
+    .selectFrom('artifact_grouping')
+    .select('dataset_id')
+    .where('dataset_id', '=', datasetId)
+    .where('reviewed', '=', true)
+    .executeTakeFirst();
+  if (!dataset) {
+    return null;
+  }
+
+  return await db
+    .insertInto('dataset_suggestions')
+    .values({
+      dataset_id: datasetId,
+      user_id: userId,
+      suggestion_type: suggestionType,
+      suggestion_text: suggestionText,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+}
+
+export async function getDatasetSuggestions(datasetId: number) {
+  return await db
+    .selectFrom('dataset_suggestions')
+    .innerJoin('users', 'users.user_id', 'dataset_suggestions.user_id')
+    .select([
+      'dataset_suggestions.suggestion_id',
+      'dataset_suggestions.dataset_id',
+      'dataset_suggestions.user_id',
+      'dataset_suggestions.suggestion_type',
+      'dataset_suggestions.suggestion_text',
+      'dataset_suggestions.status',
+      'dataset_suggestions.reviewed_by',
+      'dataset_suggestions.reviewed_at',
+      'dataset_suggestions.created_at',
+      'users.username',
+      'users.reputation',
+      'users.flag_amount',
+    ])
+    .where('dataset_suggestions.dataset_id', '=', datasetId)
+    .orderBy('dataset_suggestions.created_at', 'desc')
+    .execute();
+}
+
+export async function getPendingSuggestions() {
+  return await db
+    .selectFrom('dataset_suggestions')
+    .innerJoin('users', 'users.user_id', 'dataset_suggestions.user_id')
+    .innerJoin('artifact_grouping', 'artifact_grouping.dataset_id', 'dataset_suggestions.dataset_id')
+    .select([
+      'dataset_suggestions.suggestion_id',
+      'dataset_suggestions.dataset_id',
+      'dataset_suggestions.user_id',
+      'dataset_suggestions.suggestion_type',
+      'dataset_suggestions.suggestion_text',
+      'dataset_suggestions.status',
+      'dataset_suggestions.reviewed_by',
+      'dataset_suggestions.reviewed_at',
+      'dataset_suggestions.created_at',
+      'users.username',
+      'users.reputation',
+      'users.flag_amount',
+      'artifact_grouping.file_name as dataset_name',
+    ])
+    .where('dataset_suggestions.status', '=', 'pending')
+    .orderBy('dataset_suggestions.created_at', 'asc')
+    .execute();
+}
+
+export async function getUserSuggestions(userId: number) {
+  return await db
+    .selectFrom('dataset_suggestions')
+    .innerJoin('users', 'users.user_id', 'dataset_suggestions.user_id')
+    .innerJoin('artifact_grouping', 'artifact_grouping.dataset_id', 'dataset_suggestions.dataset_id')
+    .select([
+      'dataset_suggestions.suggestion_id',
+      'dataset_suggestions.dataset_id',
+      'dataset_suggestions.user_id',
+      'dataset_suggestions.suggestion_type',
+      'dataset_suggestions.suggestion_text',
+      'dataset_suggestions.status',
+      'dataset_suggestions.reviewed_by',
+      'dataset_suggestions.reviewed_at',
+      'dataset_suggestions.created_at',
+      'users.username',
+      'users.reputation',
+      'users.flag_amount',
+      'artifact_grouping.file_name as dataset_name',
+    ])
+    .where('dataset_suggestions.user_id', '=', userId)
+    .orderBy('dataset_suggestions.created_at', 'desc')
+    .execute();
+}
+
+// Accepting a suggestion awards its author reputation. Category and tag
+// suggestions are also applied to the dataset when they name a known
+// category or a short tag; other types are left for a reviewer to apply by
+// editing the dataset. Authors cannot review their own suggestions.
+export async function reviewDatasetSuggestion(
+  suggestionId: number,
+  reviewerUserId: number,
+  decision: 'accepted' | 'rejected',
+) {
+  return await db.transaction().execute(async (trx) => {
+    const suggestion = await trx
+      .selectFrom('dataset_suggestions')
+      .selectAll()
+      .where('suggestion_id', '=', suggestionId)
+      .where('status', '=', 'pending')
+      .executeTakeFirst();
+    if (!suggestion || suggestion.user_id === reviewerUserId) {
+      return null;
+    }
+
+    const updated = await trx
+      .updateTable('dataset_suggestions')
+      .set({ status: decision, reviewed_by: reviewerUserId, reviewed_at: new Date() })
+      .where('suggestion_id', '=', suggestionId)
+      .where('status', '=', 'pending')
+      .returning(['suggestion_id'])
+      .executeTakeFirst();
+    if (!updated) {
+      return null;
+    }
+
+    if (decision !== 'accepted') {
+      return { status: decision };
+    }
+
+    await trx
+      .updateTable('users')
+      .set(({ eb }) => ({ reputation: eb('reputation', '+', REP_FOR_ACCEPTED_SUGGESTION) }))
+      .where('user_id', '=', suggestion.user_id)
+      .execute();
+
+    if (suggestion.suggestion_type === 'category') {
+      const proposed = suggestion.suggestion_text.trim().toLowerCase();
+      const category = await trx
+        .selectFrom('disability_categories')
+        .select('id')
+        .where((eb) => eb.or([
+          eb(sql`lower(acronym)`, '=', proposed),
+          eb(sql`lower(description)`, '=', proposed),
+        ]))
+        .executeTakeFirst();
+      if (category) {
+        await trx
+          .insertInto('artifact_grouping_disability_categories')
+          .values({ dataset_id: suggestion.dataset_id, disability_category_id: category.id })
+          .onConflict((oc) => oc.doNothing())
+          .execute();
+      }
+    } else if (suggestion.suggestion_type === 'tag') {
+      const tagNames = [...new Set(
+        suggestion.suggestion_text.split(',').map((tag) => tag.trim()).filter((tag) => tag.length > 0 && tag.length <= 25),
+      )];
+      if (tagNames.length > 0) {
+        const artifacts = await trx
+          .selectFrom('disability_artifacts')
+          .select('id')
+          .where('dataset_id', '=', suggestion.dataset_id)
+          .execute();
+        for (const tagName of tagNames) {
+          const insertedTag = await trx
+            .insertInto('tags')
+            .values({ name: tagName })
+            .onConflict((oc) => oc.column('name').doNothing())
+            .returning('id')
+            .executeTakeFirst();
+          const tagId = insertedTag?.id ?? (await trx
+            .selectFrom('tags')
+            .select('id')
+            .where('name', '=', tagName)
+            .executeTakeFirstOrThrow()).id;
+          if (artifacts.length > 0) {
+            await trx
+              .insertInto('artifact_tags')
+              .values(artifacts.map((artifact) => ({ artifact_id: artifact.id, tag_id: tagId })))
+              .onConflict((oc) => oc.doNothing())
+              .execute();
+          }
+        }
+      }
+    }
+
+    return { status: decision };
+  });
 }
 
 export async function createReviewComment(

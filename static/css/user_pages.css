@@ -86,6 +86,21 @@
 	margin: 0;
 	padding: .25rem .6rem;
 }
+.comment-like-form {
+	margin: 0;
+}
+.comment-like-count {
+	font-size: .8rem;
+	padding: .25rem .6rem;
+}
+.user-label-flagged {
+	border: 1px solid var(--pico-color-red-500);
+	border-radius: 5rem;
+	color: var(--pico-color-red-500);
+	font-size: .75rem;
+	font-weight: 700;
+	padding: .1rem .5rem;
+}
 .comment-edit-form textarea {
 	margin-top: .75rem;
 }

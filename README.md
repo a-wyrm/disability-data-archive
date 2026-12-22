@@ -91,7 +91,7 @@ While `npm run dev` is running, edits under `src/` restart Hono and automaticall
 1. Start the frontend:
     ```
     npm run dev
-    docker compose exec db psql -U archive -d disability_archive -f /docker-entrypoint-initdb.d/003_user_cookies.sql -f /docker-entrypoint-initdb.d/004_artifact_change_log.sql
+    docker compose exec db psql -U archive -d disability_archive -f /docker-entrypoint-initdb.d/003_user_cookies.sql -f /docker-entrypoint-initdb.d/004_artifact_change_log.sql -f /docker-entrypoint-initdb.d/005_user_reputation.sql
     ```
 
 2. To start the backend:
@@ -165,6 +165,8 @@ and persistent-login fields.
 | `disability_artifacts` | Dataset and other submitted artifact metadata | Referenced by reviews, comments, and `artifact_tags` |
 | `artifacts_review` | Approval or denial reviews for artifacts | References `disability_artifacts` and `users` |
 | `review_comments` | Comments and threaded replies on artifacts | References `disability_artifacts`, `users`, and itself through `parent_comment_id` |
+| `comment_likes` | Likes on review comments; liking awards the comment author reputation | References `review_comments` and `users` |
+| `dataset_suggestions` | User suggestions for classifying existing published datasets, reviewed by users with at least 50 reputation and no flags | References `artifact_grouping` and `users` |
 | `tags` | Reusable searchable tags | Connected to artifacts through `artifact_tags` |
 | `artifact_tags` | Many-to-many artifact/tag join table | References `disability_artifacts` and `tags` |
 | `user_cookies` | Hashed persistent-login tokens | References `users`; tokens are unique and have an expiration time |
@@ -180,6 +182,8 @@ and persistent-login fields.
 | `disability_artifacts` | `id`, `artifact_type`, `file_path`, `file_name`, `org_id`, `reviewed`, `dataset_date`, `added_at`, `created_at`, `updated_at`, `dataset_description`, `dataset_kind`, `dataset_status`, `disability_kind_cataloged` |
 | `artifacts_review` | `review_id`, `artifact_id`, `user_id`, `review_status`, `review_ratings` |
 | `review_comments` | `comment_id`, `artifact_id`, `parent_comment_id`, `user_id`, `comment_text`, `comment_date`, `edited_at` |
+| `comment_likes` | `comment_id`, `user_id`, `created_at` |
+| `dataset_suggestions` | `suggestion_id`, `dataset_id`, `user_id`, `suggestion_type`, `suggestion_text`, `status`, `reviewed_by`, `reviewed_at`, `created_at` |
 | `tags` | `id`, `name` |
 | `artifact_tags` | `artifact_id`, `tag_id` |
 | `user_cookies` | `cookie_id`, `user_id`, `token_hash`, `created_at`, `expires_at` |

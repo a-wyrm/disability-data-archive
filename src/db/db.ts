@@ -104,6 +104,27 @@ export interface ReviewCommentsTable {
   edited_at: Date | null;
 }
 
+export interface CommentLikesTable {
+  comment_id: number;
+  user_id: number;
+  created_at: Generated<Date>;
+}
+
+export type SuggestionStatus = 'pending' | 'accepted' | 'rejected';
+export type SuggestionTypeValue = 'category' | 'tag' | 'description' | 'general';
+
+export interface DatasetSuggestionsTable {
+  suggestion_id: Generated<number>;
+  dataset_id: number;
+  user_id: number;
+  suggestion_type: SuggestionTypeValue;
+  suggestion_text: string;
+  status: Generated<SuggestionStatus>;
+  reviewed_by: number | null;
+  reviewed_at: Date | null;
+  created_at: Generated<Date>;
+}
+
 export type ArtifactChange = {
   field: string;
   oldValue: string | null;
@@ -131,6 +152,8 @@ export interface Database {
   user_cookies: UserCookiesTable;
   artifacts_review: ArtifactsReviewTable;
   review_comments: ReviewCommentsTable;
+  comment_likes: CommentLikesTable;
+  dataset_suggestions: DatasetSuggestionsTable;
   artifact_change_log: ArtifactChangeLogTable;
 }
 
@@ -142,7 +165,20 @@ export type DisabilityCategory = Selectable<DisabilityCategoryTable>;
 export type DisabilityArtifact = Selectable<DisabilityArtifactsTable>;
 export type NewDisabilityArtifact = Insertable<DisabilityArtifactsTable>;
 export type User = Selectable<UsersTable>;
-export type ReviewComment = Selectable<ReviewCommentsTable> & { username: string };
+export type ReviewComment = Selectable<ReviewCommentsTable> & {
+  username: string;
+  reputation: number;
+  flag_amount: number;
+  like_count: number;
+  liked_by_user: boolean;
+};
+
+export type DatasetSuggestion = Selectable<DatasetSuggestionsTable> & {
+  username: string;
+  reputation: number;
+  flag_amount: number;
+  dataset_name?: string;
+};
 
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
