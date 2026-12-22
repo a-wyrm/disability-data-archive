@@ -33,7 +33,7 @@ type DatasetDetail = {
 	created_at: Date;
 	updated_at: Date;
 	tags: { id: number; name: string }[];
-	artifacts: Array<{ id: number; artifact_type: string; file_path: string; file_name: string; funding: string | null }>;
+	artifacts: Array<{ id: number; artifact_type: string; file_path: string; file_name: string; funding: string | null; dataset_date: string | null }>;
 };
 
 type DatasetEditOptions = {
@@ -43,7 +43,6 @@ type DatasetEditOptions = {
 };
 
 function formatDate(value: Date) {
-
 	return value.toUTCString();
 }
 
@@ -85,14 +84,16 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 		const isUrl = artifact.artifact_type.toLowerCase() === 'url';
 
 		return `<li><span>${escapeHtml(artifact.file_name)}</span>
-			<span class="artifact-actions">
+			<small>Dataset date: ${escapeHtml(artifact.dataset_date || dataset.dataset_date || 'Unknown')}</small>
+			<div class="artifact-actions">
 				<a class="artifact-link secondary" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/changes">Change history</a>
 				${isCsv ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View CSV</a>` : ''}
 				${isPdf ? `<a class="artifact-link" href="/datasets/${dataset.dataset_id}/artifacts/${artifact.id}/view">View PDF</a>` : ''}
 				${isUrl
 					? `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" target="_blank" rel="noopener noreferrer">Visit website</a>`
 					: `<a class="artifact-link secondary" href="${escapeHtml(artifact.file_path)}" download>Download</a>`}
-			</span></li>`;
+				${canDeleteArtifacts ? DeleteFile(dataset.dataset_id, artifact) : ''}
+			</div></li>`;
 	}).join('');
 
 	const datasetAction = isSingle
@@ -178,6 +179,11 @@ export function DatasetDetailPage(dataset: DatasetDetail, editOptions?: DatasetE
 							<p>Total funding: ${escapeHtml(dataset.funding ?? 'Not provided')}</p>
 							${dataset.artifacts.map((artifact) => `<label for="funding-${artifact.id}">Funding amount for ${escapeHtml(artifact.file_name)}
 								<input id="funding-${artifact.id}" name="funding_${artifact.id}" type="number" min="0" step="0.01" value="${escapeHtml(artifact.funding ?? '')}">
+							</label>`).join('')}
+							<h2>Artifact dates</h2>
+							<p>Leave an artifact date blank to use the dataset grouping date (${escapeHtml(dataset.dataset_date ?? 'Unknown')}).</p>
+							${dataset.artifacts.map((artifact) => `<label for="dataset-date-${artifact.id}">Date for ${escapeHtml(artifact.file_name)}
+								<input id="dataset-date-${artifact.id}" name="dataset_date_${artifact.id}" type="text" maxlength="100" placeholder="YYYY, YYYY-MM, or YYYY-MM-DD" value="${escapeHtml(artifact.dataset_date ?? '')}">
 							</label>`).join('')}
 							<button type="submit">Save changes</button>
 						</form>

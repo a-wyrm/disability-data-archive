@@ -1,6 +1,7 @@
 
 # folders
 *-data/
+*-sorted/
 .idea/
 node_modules
 

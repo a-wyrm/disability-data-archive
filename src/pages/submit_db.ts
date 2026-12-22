@@ -152,6 +152,7 @@ export function SubmitPage(
             <select id="dataset_status" name="dataset_status">
               <option value="">Select status</option>
               <option value="available"${groupedStatus === 'available' ? ' selected' : ''}>Available</option>
+              <option value="partial"${groupedStatus === 'partial' ? ' selected' : ''}>Partial</option>
               <option value="study"${groupedStatus === 'study' ? ' selected' : ''}>Study</option>
               <option value="removed"${groupedStatus === 'removed' ? ' selected' : ''}>Removed</option>
               <option value="unknown"${groupedStatus === 'unknown' ? ' selected' : ''}>Unknown</option>
@@ -178,9 +179,9 @@ export function SubmitPage(
               id="artifact-file"
               name="artifact_file"
               type="file"
-              accept=".csv,.txt,.md,.json,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.tif,.tiff,.pdf,.mp3,.wav,.ogg,.flac,.m4a,.mp4,.webm,.mov,text/csv,application/csv,application/vnd.ms-excel,text/plain,text/markdown,application/json,application/xml,text/xml,image/jpeg,image/png,image/gif,image/webp,image/avif,image/tiff,application/pdf,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,application/ogg,audio/flac,audio/x-flac,audio/mp4,audio/x-m4a,video/mp4,video/webm,video/quicktime"
+              accept=".sas7bdat,.csv,.txt,.md,.json,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.tif,.tiff,.pdf,.mp3,.wav,.ogg,.flac,.m4a,.mp4,.webm,.mov,text/csv,application/csv,application/vnd.ms-excel,text/plain,text/markdown,application/json,application/xml,text/xml,image/jpeg,image/png,image/gif,image/webp,image/avif,image/tiff,application/pdf,audio/mpeg,audio/wav,audio/x-wav,audio/ogg,application/ogg,audio/flac,audio/x-flac,audio/mp4,audio/x-m4a,video/mp4,video/webm,video/quicktime"
             >
-            <small>Each file may be up to 10 MB.</small>
+            <small>Each file may be up to 150 MB.</small>
           </label>
         </div>
 

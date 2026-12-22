@@ -1,6 +1,5 @@
 import { themeSwitcherScript } from "../utilities/change_theme.js";
 import { SearchBar } from "./searchbar.js";
-import { getDevRevision } from "../app.js";
 
 export function Header(isAuthenticated: boolean) {
   return `
