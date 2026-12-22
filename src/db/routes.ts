@@ -23,6 +23,7 @@ import { clearSession, getSession, hashPassword, setSessionCookie, verifyPasswor
 import { getDevRevision } from '../utilities/dev_revision.js';
 
 // pages
+import { VolunteeringPage } from '../pages/volunteering.js';
 import { DatasetPage, type DatasetFilters } from '../pages/dataset_page.js';
 import { DatasetDetailPage } from '../pages/datasetPages/dataset_detail_page.js';
 import { ArtifactChangeLogPage } from '../pages/datasetPages/change_log.js';
@@ -799,10 +800,16 @@ app.get('/records', async (c) => {
 // about page
 app.get('/about', async (c) => {
   const session = await getSession(c);
-  const res = checkAuth(session?.token); 
+  const res = checkAuth(session?.token);
   return c.html(layout(AboutPage(), res));
 });
 
+// volunteering page
+app.get("/volunteer", async (context) => {
+  const s = await getSession(context);
+  const res = checkAuth(s?.token);
+  return context.html(layout(VolunteeringPage(), res));
+})
 
 // signup page functionality
 app.get('/signup', async (c) => c.html(layout(CreateAccountPage(), Boolean(await getSession(c)))));
